@@ -795,6 +795,48 @@ pub fn window_icon(hwnd: HWND) -> Option<HICON> {
     }
 }
 
+/// Simgenin pikselleri (genişlik, yükseklik, düz alfalı BGRA)
+pub fn icon_pixels(icon: HICON) -> Option<(u32, u32, Vec<u8>)> {
+    with_f(|f| unsafe {
+        let src = f.wic.CreateBitmapFromHICON(icon).ok()?;
+        let (mut w, mut h) = (0u32, 0u32);
+        src.GetSize(&mut w, &mut h).ok()?;
+        if w == 0 || h == 0 || w > 256 || h > 256 {
+            return None;
+        }
+        let conv = f.wic.CreateFormatConverter().ok()?;
+        conv.Initialize(&src, &GUID_WICPixelFormat32bppBGRA, WICBitmapDitherTypeNone, None, 0.0, WICBitmapPaletteTypeMedianCut).ok()?;
+        let mut buf = vec![0u8; (w * h * 4) as usize];
+        conv.CopyPixels(std::ptr::null(), w * 4, &mut buf).ok()?;
+        Some((w, h, buf))
+    })
+}
+
+/// `icon_pixels` çıktısından yeniden simge oluşturur
+pub fn icon_from_pixels(w: u32, h: u32, px: &[u8]) -> Option<HICON> {
+    if px.len() != (w * h * 4) as usize {
+        return None;
+    }
+    unsafe {
+        let (memdc, color, old) = create_dib(w as i32, h as i32).ok()?;
+        SelectObject(memdc, old);
+        let _ = DeleteDC(memdc);
+        let mut bm = BITMAP::default();
+        GetObjectW(color, std::mem::size_of::<BITMAP>() as i32, Some(&mut bm as *mut _ as _));
+        if bm.bmBits.is_null() {
+            let _ = DeleteObject(color);
+            return None;
+        }
+        std::ptr::copy_nonoverlapping(px.as_ptr(), bm.bmBits as *mut u8, px.len());
+        let mask = CreateBitmap(w as i32, h as i32, 1, 1, None);
+        let info = ICONINFO { fIcon: TRUE, xHotspot: 0, yHotspot: 0, hbmMask: mask, hbmColor: color };
+        let icon = CreateIconIndirect(&info).ok();
+        let _ = DeleteObject(mask);
+        let _ = DeleteObject(color);
+        icon
+    }
+}
+
 pub fn image_pixels(path: &str, size: u32) -> Option<Vec<u8>> {
     with_f(|f| unsafe {
         let dec = f

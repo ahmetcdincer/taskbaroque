@@ -16,6 +16,10 @@ use windows::Win32::UI::WindowsAndMessaging::*;
 use crate::util;
 
 const PROP: windows::core::PCWSTR = w!("TaskbandHWND");
+/// Rozetler burada da tutulur: Windows'un çubuğu rozeti hatırlar, uygulamalar (Discord gibi) ise
+/// yalnızca okunmamış sayısı değişince yeniden gönderir. Taskbaroque yeniden başlayınca rozetler
+/// kaybolmasın diye son hâl diske yazılır ve açılışta, pencere hâlâ aynı süreçteyse geri yüklenir.
+const STORE: &str = "badges.bin";
 const SET_OVERLAY: u32 = WM_USER + 79;
 
 struct State {
@@ -64,9 +68,52 @@ pub fn start(notify: isize) {
         let Ok(hwnd) = CreateWindowExW(WS_EX_TOOLWINDOW, w!("TaskbaroqueTaskband"), w!(""), WS_POPUP, 0, 0, 0, 0, None, None, inst, None) else {
             return;
         };
-        ST.with(|s| *s.borrow_mut() = Some(State { hwnd, notify, saved: Vec::new(), overlays: HashMap::new() }));
+        ST.with(|s| *s.borrow_mut() = Some(State { hwnd, notify, saved: Vec::new(), overlays: load() }));
     }
     apply();
+}
+
+fn pid_of(h: isize) -> u32 {
+    let mut pid = 0u32;
+    unsafe {
+        GetWindowThreadProcessId(util::hwnd(h), Some(&mut pid));
+    }
+    pid
+}
+
+/// Kayıt: pencere (i64), süreç (u32), genişlik, yükseklik (u32), BGRA pikseller
+fn save(overlays: &HashMap<isize, isize>) {
+    let mut out = Vec::new();
+    for (h, icon) in overlays {
+        let Some((w, ht, px)) = crate::gfx::icon_pixels(HICON(*icon as _)) else { continue };
+        out.extend((*h as i64).to_le_bytes());
+        out.extend(pid_of(*h).to_le_bytes());
+        out.extend(w.to_le_bytes());
+        out.extend(ht.to_le_bytes());
+        out.extend(px);
+    }
+    let _ = std::fs::write(crate::config::dir().join(STORE), out);
+}
+
+fn load() -> HashMap<isize, isize> {
+    let mut map = HashMap::new();
+    let Ok(b) = std::fs::read(crate::config::dir().join(STORE)) else { return map };
+    let u32_at = |i: usize| b.get(i..i + 4).map(|s| u32::from_le_bytes(s.try_into().unwrap()));
+    let mut i = 0;
+    while let (Some(hb), Some(pid), Some(w), Some(h)) = (b.get(i..i + 8), u32_at(i + 8), u32_at(i + 12), u32_at(i + 16)) {
+        let hwnd = i64::from_le_bytes(hb.try_into().unwrap()) as isize;
+        let n = (w as usize) * (h as usize) * 4;
+        let Some(px) = b.get(i + 20..i + 20 + n) else { break };
+        i += 20 + n;
+        // Pencere kapandıysa ya da tutamaç başka bir sürece geçtiyse rozet eskimiştir
+        if !unsafe { IsWindow(util::hwnd(hwnd)) }.as_bool() || pid_of(hwnd) != pid {
+            continue;
+        }
+        if let Some(icon) = crate::gfx::icon_from_pixels(w, h, px) {
+            map.insert(hwnd, icon.0 as isize);
+        }
+    }
+    map
 }
 
 /// Tüm `Shell_TrayWnd` pencerelerini (Explorer'ınki ve bizimki) kendi penceremize yönlendirir.
@@ -133,6 +180,7 @@ pub fn prune() {
     ST.with(|s| {
         let mut s = s.borrow_mut();
         let Some(st) = s.as_mut() else { return };
+        let before = st.overlays.len();
         st.overlays.retain(|h, icon| unsafe {
             let alive = IsWindow(util::hwnd(*h)).as_bool();
             if !alive {
@@ -140,6 +188,9 @@ pub fn prune() {
             }
             alive
         });
+        if st.overlays.len() != before {
+            save(&st.overlays);
+        }
     });
 }
 
@@ -157,6 +208,7 @@ fn set_overlay(h: isize, icon: HICON) -> Option<isize> {
                 }
             }
         }
+        save(&st.overlays);
         Some(st.notify)
     })
 }
@@ -173,4 +225,24 @@ unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) 
         return LRESULT(0);
     }
     DefWindowProcW(hwnd, msg, wp, lp)
+}
+
+#[cfg(test)]
+mod tests {
+    #[test]
+    fn badge_pixels_roundtrip() {
+        unsafe {
+            let _ = windows::Win32::System::Com::CoInitializeEx(None, windows::Win32::System::Com::COINIT_APARTMENTTHREADED);
+        }
+        let _ = crate::gfx::init();
+        // Yarı saydam kenarlı 16x16 kırmızı rozet
+        let px: Vec<u8> = (0..16 * 16).flat_map(|i| [0u8, 0, 220, if i % 16 == 0 { 128 } else { 255 }]).collect();
+        let icon = crate::gfx::icon_from_pixels(16, 16, &px).expect("simge oluşmadı");
+        let (w, h, back) = crate::gfx::icon_pixels(icon).expect("pikseller okunamadı");
+        unsafe {
+            let _ = windows::Win32::UI::WindowsAndMessaging::DestroyIcon(icon);
+        }
+        assert_eq!((w, h), (16, 16));
+        assert_eq!(back, px);
+    }
 }
