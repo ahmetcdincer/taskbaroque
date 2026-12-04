@@ -72,7 +72,7 @@ The notch can sit horizontally on the top edge or vertically on the left or righ
 | <img src="docs/images/notch-agent.png" alt="Agent tab"> | <img src="docs/images/notch-history.png" alt="Notification history"> |
 | **Agent:** What Claude Code is doing right now, live. | **History:** Recent notifications. Click one to jump to its app. |
 
-**Agent approvals:** When Claude Code asks for permission to run a command or change a file, the notch opens and shows what it wants to do. Answer **Allow** or **Deny** without switching to the terminal, or pick **In terminal** to decide there.
+**Agent approvals:** When Claude Code asks for permission to run a command or change a file, the notch opens and shows which app (Warp, VS Code…) and project the request comes from and what it wants to do. Answer **Allow** or **Deny** without switching to the terminal, or pick **Answer in terminal** to decide there. If time runs out, the question falls back to the terminal.
 
 <img src="docs/images/notch-approval.png" width="500" alt="Agent approval in the notch">
 

@@ -773,6 +773,13 @@ impl Notch {
     /// Agent onay istiyor: kart açılır.
     pub fn ask(&mut self, a: Ask) {
         self.asks.retain(|(o, _)| o.reply != a.reply);
+        // Kartta onayı isteyen uygulamanın (Warp, VS Code…) kendi simgesi görünür
+        let key = format!("ask:{}", a.target);
+        if !self.app_icons.contains_key(&key) {
+            let px = (40.0 * self.surf.scale).round() as u32;
+            let bmp = (a.target != 0).then(|| crate::gfx::window_icon(util::hwnd(a.target))).flatten().and_then(|i| self.surf.bitmap_from_icon_px(i, px));
+            self.app_icons.insert(key, bmp);
+        }
         self.asks.push((a, Instant::now()));
         self.request_frame();
     }
@@ -895,7 +902,7 @@ impl Notch {
         let ca = (1.0 - e * 3.0).clamp(0.0, 1.0) * (1.0 - a * 2.0).clamp(0.0, 1.0);
         let aa = ((a - 0.5) / 0.5).clamp(0.0, 1.0) * (1.0 - e * 3.0).clamp(0.0, 1.0);
         if let (true, Some((ask, since))) = (aa > 0.0, self.asks.first()) {
-            self.draw_ask(s, ask, *since, Rect::new(x0, y0, w, h), aa, &mut buttons);
+            self.draw_ask(s, ctx, ask, *since, Rect::new(x0, y0, w, h), aa, &mut buttons);
         } else if let (true, Some((title, msg))) = (aa > 0.0, &self.alert) {
             let cy = y0 + h / 2.0;
             let pulse = 1.0 + (self.t * 7.0).sin() * 0.06;
@@ -1214,53 +1221,75 @@ impl Notch {
     }
 
     /// "VS Code · onayını bekliyor · 0:13" kartı: Reddet, Terminalde, İzin ver
-    fn draw_ask(&self, s: &Surface, a: &Ask, since: Instant, r: Rect, aa: f32, buttons: &mut Vec<(Rect, Btn)>) {
+    fn draw_ask(&self, s: &Surface, ctx: &Ctx, a: &Ask, since: Instant, r: Rect, aa: f32, buttons: &mut Vec<(Rect, Btn)>) {
+        let p = &ctx.pal;
         let white = Color::rgba(255, 255, 255, 255);
-        let dim = Color::rgba(255, 255, 255, 150);
-        let orange = Color::rgba(255, 159, 67, 255);
-        let green = Color::rgba(48, 201, 104, 255);
-        let red = Color::rgba(120, 36, 36, 255);
+        let dim = Color::rgba(255, 255, 255, 140);
+        let accent = Color { a: 1.0, ..p.accent };
         let pad = 18.0;
-        // Simge: agent yüzü ve bekleme noktası
-        let ic = Rect::new(r.x + pad, r.y + 16.0, 46.0, 46.0);
-        s.fill_round(ic, 12.0, Color::rgba(70, 70, 76, 255).alpha(aa));
-        s.fill_circle(ic.x + 17.0, ic.y + 25.0, 4.0, Color::rgba(20, 20, 24, 255).alpha(aa));
-        s.fill_circle(ic.x + 29.0, ic.y + 25.0, 4.0, Color::rgba(20, 20, 24, 255).alpha(aa));
-        s.fill_round(Rect::new(ic.x + 9.0, ic.y + 15.0, 28.0, 20.0), 10.0, white.alpha(0.9 * aa));
-        s.fill_circle(ic.x + 18.0, ic.y + 25.0, 3.2, Color::rgba(20, 20, 24, 255).alpha(aa));
-        s.fill_circle(ic.x + 28.0, ic.y + 25.0, 3.2, Color::rgba(20, 20, 24, 255).alpha(aa));
-        let pulse = 0.6 + 0.4 * (self.t * 4.0).sin().abs();
-        s.fill_circle(ic.x + 8.0, ic.y + 8.0, 5.0, orange.alpha(aa * pulse));
 
-        let tx = ic.x + ic.w + 14.0;
-        let tw = r.x + r.w - pad - tx;
-        let title = if a.project.is_empty() { a.host.clone() } else { format!("{} · {}", a.host, a.project) };
-        s.text(&title, Rect::new(tx, r.y + 14.0, tw, 20.0), 14.0, 700, white.alpha(aa), Align::Left);
-        let secs = since.elapsed().as_secs();
-        let wait = tr("onayını bekliyor");
-        let ww = s.measure(wait, 12.0, 600);
-        s.text(wait, Rect::new(tx, r.y + 35.0, ww + 2.0, 18.0), 12.0, 600, orange.alpha(aa), Align::Left);
-        s.text(&format!("· {}:{:02}", secs / 60, secs % 60), Rect::new(tx + ww + 6.0, r.y + 35.0, 60.0, 18.0), 12.0, 400, dim.alpha(aa), Align::Left);
-        let more = if self.asks.len() > 1 { format!("  (+{})", self.asks.len() - 1) } else { String::new() };
-        let line = if a.detail.is_empty() { format!("{}{more}", a.tool) } else { format!("{}{more}", a.detail) };
-        s.text(&line, Rect::new(tx, r.y + 54.0, tw, 18.0), 11.5, 400, dim.alpha(aa), Align::Left);
+        // Üst satır: uygulamanın simgesi, proje ve uygulama adı, sağda kalan süre
+        let ic = Rect::new(r.x + pad, r.y + 14.0, 22.0, 22.0);
+        match self.app_icons.get(&format!("ask:{}", a.target)).and_then(|b| b.as_ref()) {
+            Some(bmp) => s.image(bmp, ic, 5.0),
+            None => {
+                s.fill_round(ic, 6.0, accent.alpha(0.2 * aa));
+                s.glyph('\u{E756}', ic, 11.0, accent.alpha(aa));
+            }
+        }
+        let tx = ic.x + ic.w + 10.0;
+        let name = if a.project.is_empty() { a.host.as_str() } else { a.project.as_str() };
+        let nw = s.measure(name, 13.5, 700).min(r.w * 0.45);
+        s.text(name, Rect::new(tx, ic.y, nw + 2.0, ic.h), 13.5, 700, white.alpha(aa), Align::Left);
+        let mut sub = if a.project.is_empty() { String::new() } else { format!("  {}", a.host) };
+        if self.asks.len() > 1 {
+            sub.push_str(&format!("  ·  +{}", self.asks.len() - 1));
+        }
+        s.text(&sub, Rect::new(tx + nw + 2.0, ic.y, r.w * 0.4, ic.h), 12.0, 500, dim.alpha(aa), Align::Left);
+        let wait = ctx.cfg.notch.approval_wait.clamp(10, 590) as f32;
+        let elapsed = since.elapsed().as_secs_f32();
+        let left = (wait - elapsed).max(0.0) as u64;
+        let right = r.x + r.w - pad;
+        s.text(&format!("{}:{:02}", left / 60, left % 60), Rect::new(right - 60.0, ic.y, 60.0, ic.h), 12.0, 500, dim.alpha(aa), Align::Right);
 
-        let by = r.y + r.h - 16.0 - 34.0;
-        let tw2 = 92.0;
-        let bw = (r.w - 2.0 * pad - tw2 - 16.0) / 2.0;
-        let deny = Rect::new(r.x + pad, by, bw, 34.0);
-        let term = Rect::new(deny.x + bw + 8.0, by, tw2, 34.0);
-        let allow = Rect::new(term.x + tw2 + 8.0, by, bw, 34.0);
+        // Ne istendiği: vurgu çizgili kutuda araç ya da ayrıntı
+        let what = if a.detail.is_empty() { a.tool.clone() } else { a.detail.clone() };
+        let bx = Rect::new(r.x + pad, r.y + 46.0, r.w - 2.0 * pad, 30.0);
+        s.fill_round(bx, 7.0, white.alpha(0.06 * aa));
+        s.fill_round(Rect::new(bx.x, bx.y + 6.0, 3.0, bx.h - 12.0), 1.5, accent.alpha(aa));
+        s.text(&what, Rect::new(bx.x + 14.0, bx.y, bx.w - 24.0, bx.h), 12.0, 500, white.alpha(0.9 * aa), Align::Left);
+
+        // Alt satır: solda "terminalde yanıtla", sağda Reddet ve İzin ver
+        let by = r.y + r.h - 16.0 - 30.0;
         let hov = |d: usize| self.btn_hover == Some(Btn::Ask(d));
-        s.fill_round(deny, 17.0, if hov(2) { Color::rgba(150, 44, 44, 255) } else { red }.alpha(aa));
-        s.text(&format!("✕  {}", tr("Reddet")), deny, 13.0, 600, white.alpha(aa), Align::Center);
-        s.fill_round(term, 17.0, white.alpha(if hov(0) { 0.16 } else { 0.08 } * aa));
-        s.text(tr("Terminalde"), term, 11.5, 600, white.alpha(aa), Align::Center);
-        s.fill_round(allow, 17.0, if hov(1) { Color::rgba(62, 222, 120, 255) } else { green }.alpha(aa));
-        s.text(&format!("✓  {}", tr("İzin ver")), allow, 13.0, 700, Color::rgba(255, 255, 255, 255).alpha(aa), Align::Center);
+        let allow_t = tr("İzin ver");
+        let deny_t = tr("Reddet");
+        let aw = s.measure(allow_t, 12.5, 700) + 36.0;
+        let dw = s.measure(deny_t, 12.5, 600) + 32.0;
+        let allow = Rect::new(right - aw, by, aw, 30.0);
+        let deny = Rect::new(allow.x - 8.0 - dw, by, dw, 30.0);
+        let term_t = tr("Terminalde yanıtla");
+        let term = Rect::new(r.x + pad - 8.0, by, s.measure(term_t, 12.0, 500) + 16.0, 30.0);
+        if hov(0) {
+            s.fill_round(term, 8.0, white.alpha(0.06 * aa));
+        }
+        s.text(term_t, term, 12.0, 500, if hov(0) { white } else { dim }.alpha(aa), Align::Center);
+        if hov(2) {
+            s.fill_round(deny, 8.0, white.alpha(0.12 * aa));
+        }
+        s.stroke_round(deny.inset(0.5), 7.5, 1.0, white.alpha(0.28 * aa));
+        s.text(deny_t, deny, 12.5, 600, white.alpha(aa), Align::Center);
+        let lift = |v: f32| (v * 1.15).min(1.0);
+        let fill = if hov(1) { Color { r: lift(accent.r), g: lift(accent.g), b: lift(accent.b), a: 1.0 } } else { accent };
+        s.fill_round(allow, 8.0, fill.alpha(aa));
+        s.text(allow_t, allow, 12.5, 700, p.on_accent.alpha(aa), Align::Center);
         buttons.push((deny, Btn::Ask(2)));
         buttons.push((term, Btn::Ask(0)));
         buttons.push((allow, Btn::Ask(1)));
+
+        // Kalan süre: kartın altında incelen çizgi
+        let k = (1.0 - elapsed / wait).clamp(0.0, 1.0);
+        s.fill_round(Rect::new(r.x + pad, r.y + r.h - 6.0, (r.w - 2.0 * pad) * k, 2.0), 1.0, accent.alpha(0.45 * aa));
     }
 
     fn draw_agents(&self, s: &Surface, area: Rect, ea: f32, accent: Color, buttons: &mut Vec<(Rect, Btn)>) {

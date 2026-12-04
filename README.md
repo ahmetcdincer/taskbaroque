@@ -72,7 +72,7 @@ Ekranın üstünde duran, üzerine gelince açılan bir panel. Müzik çalarken 
 | <img src="docs/images/notch-agent.png" alt="Agent sekmesi"> | <img src="docs/images/notch-history.png" alt="Bildirim geçmişi"> |
 | **Agent:** Claude Code'un o an ne yaptığı, canlı olarak. | **Geçmiş:** Son bildirimler. Tıklayınca ilgili uygulamaya gider. |
 
-**Agent onayları:** Claude Code bir komut ya da dosya değişikliği için izin istediğinde çentik açılır ve ne yapmak istediğini gösterir. Terminale geçmeden **İzin ver** ya da **Reddet** diyebilir, **Terminalde** ile kararı terminale bırakabilirsin.
+**Agent onayları:** Claude Code bir komut ya da dosya değişikliği için izin istediğinde çentik açılır; hangi uygulamadan (Warp, VS Code…) ve hangi projeden geldiğini, ne yapmak istediğini gösterir. Terminale geçmeden **İzin ver** ya da **Reddet** diyebilir, **Terminalde yanıtla** ile kararı terminale bırakabilirsin. Süre dolarsa soru kendiliğinden terminale düşer.
 
 <img src="docs/images/notch-approval.png" width="500" alt="Çentikte agent onayı">
 
