@@ -1,7 +1,7 @@
 use std::cell::RefCell;
 use std::collections::HashMap;
 
-use windows::core::{w, Result, PCWSTR};
+use windows::core::{w, Interface, Result, PCWSTR};
 use windows::Foundation::Numerics::Matrix3x2;
 use windows::Win32::Foundation::*;
 use windows::Win32::Graphics::Direct2D::Common::*;
@@ -183,6 +183,11 @@ impl Surface {
     }
 
     pub fn present(&self, hwnd: HWND, x: i32, y: i32) {
+        self.present_alpha(hwnd, x, y, 255);
+    }
+
+    /// Katmanlı pencereyi verilen genel saydamlıkla gösterir (açılış/kapanış geçişi için)
+    pub fn present_alpha(&self, hwnd: HWND, x: i32, y: i32, alpha: u8) {
         unsafe {
             let dst = POINT { x, y };
             let size = SIZE { cx: self.w_px, cy: self.h_px };
@@ -190,7 +195,7 @@ impl Surface {
             let blend = BLENDFUNCTION {
                 BlendOp: AC_SRC_OVER as u8,
                 BlendFlags: 0,
-                SourceConstantAlpha: 255,
+                SourceConstantAlpha: alpha,
                 AlphaFormat: AC_SRC_ALPHA as u8,
             };
             let _ = UpdateLayeredWindow(
@@ -213,6 +218,43 @@ impl Surface {
 
     pub fn pop_clip(&self) {
         unsafe { self.rt.PopAxisAlignedClip() }
+    }
+
+    /// `area` içinde, verilen yuvarlak dikdörtgenlerin dışına çizim yapılmasını sağlar.
+    /// true dönerse çizim bitince `pop_layer` çağrılmalıdır.
+    pub fn push_exclude(&self, area: Rect, holes: &[Rect], radius: f32) -> bool {
+        let mask = with_f(|f| unsafe {
+            let mut cur: ID2D1Geometry = f.d2d.CreateRectangleGeometry(&area.d2d())?.cast()?;
+            for h in holes {
+                let rr = D2D1_ROUNDED_RECT { rect: h.d2d(), radiusX: radius, radiusY: radius };
+                let hole = f.d2d.CreateRoundedRectangleGeometry(&rr)?;
+                let path = f.d2d.CreatePathGeometry()?;
+                let sink = path.Open()?;
+                cur.CombineWithGeometry(&hole, D2D1_COMBINE_MODE_EXCLUDE, None, 0.1, &sink)?;
+                sink.Close()?;
+                cur = path.cast()?;
+            }
+            Ok::<_, windows::core::Error>(cur)
+        });
+        let Ok(mask) = mask else { return false };
+        let mut params = D2D1_LAYER_PARAMETERS {
+            contentBounds: area.d2d(),
+            geometricMask: std::mem::ManuallyDrop::new(Some(mask)),
+            maskAntialiasMode: D2D1_ANTIALIAS_MODE_PER_PRIMITIVE,
+            maskTransform: Matrix3x2::identity(),
+            opacity: 1.0,
+            opacityBrush: std::mem::ManuallyDrop::new(None),
+            layerOptions: D2D1_LAYER_OPTIONS_NONE,
+        };
+        unsafe {
+            self.rt.PushLayer(&params, None);
+            std::mem::ManuallyDrop::drop(&mut params.geometricMask);
+        }
+        true
+    }
+
+    pub fn pop_layer(&self) {
+        unsafe { self.rt.PopLayer() }
     }
 
     pub fn blit(&self, dc: HDC) {
@@ -583,6 +625,15 @@ impl Surface {
             if flip {
                 self.rt.SetTransform(&Matrix3x2::identity());
             }
+        }
+    }
+
+    /// Görseli bir dönüşümle çizer (m: 2x3 satır-vektör matrisi, D2D düzeni)
+    pub fn sprite_xf(&self, bmp: &ID2D1Bitmap, src: Rect, dst: Rect, m: [f32; 6], opacity: f32) {
+        unsafe {
+            self.rt.SetTransform(&Matrix3x2 { M11: m[0], M12: m[1], M21: m[2], M22: m[3], M31: m[4], M32: m[5] });
+            self.rt.DrawBitmap(bmp, Some(&dst.d2d()), opacity, D2D1_BITMAP_INTERPOLATION_MODE_LINEAR, Some(&src.d2d()));
+            self.rt.SetTransform(&Matrix3x2::identity());
         }
     }
 

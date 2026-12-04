@@ -238,6 +238,19 @@ fn class_of(h: HWND) -> String {
     String::from_utf16_lossy(&buf[..n.max(0) as usize])
 }
 
+/// Ekranı geçici olarak kaplayan sistem arayüzleri: ekran alıntısı seçimi (Win+Shift+S), görev görünümü,
+/// Alt+Tab, Başlat ve arama. Tam ekran uygulama sayılmazlar; yoksa çubuk kaybolup geri gelir.
+fn shell_overlay(h: HWND) -> bool {
+    if matches!(class_of(h).as_str(), "XamlExplorerHostIslandWindow" | "MultitaskingViewFrame" | "ForegroundStaging" | "Windows.UI.Core.CoreWindow") {
+        return true;
+    }
+    let exe = process_path(h).and_then(|p| p.rsplit('\\').next().map(|n| n.to_ascii_lowercase())).unwrap_or_default();
+    matches!(
+        exe.as_str(),
+        "screenclippinghost.exe" | "snippingtool.exe" | "screensketch.exe" | "shellexperiencehost.exe" | "startmenuexperiencehost.exe" | "searchhost.exe" | "searchapp.exe" | "textinputhost.exe"
+    )
+}
+
 fn covers(h: HWND, mon: &RECT) -> bool {
     let mut r = RECT::default();
     let ok = unsafe { GetWindowRect(h, &mut r).is_ok() };
@@ -261,7 +274,7 @@ pub fn fullscreen_on(hmon: windows::Win32::Graphics::Gdi::HMONITOR, mon: &RECT) 
     unsafe {
         let desktop = |h: HWND| matches!(class_of(h).as_str(), "Progman" | "WorkerW" | "Shell_TrayWnd" | "Shell_SecondaryTrayWnd");
         let fg = GetForegroundWindow();
-        if !fg.is_invalid() && MonitorFromWindow(fg, MONITOR_DEFAULTTONEAREST) == hmon {
+        if !fg.is_invalid() && MonitorFromWindow(fg, MONITOR_DEFAULTTONEAREST) == hmon && !shell_overlay(fg) {
             return covers(fg, mon) && !desktop(fg);
         }
         let me = GetCurrentProcessId();
@@ -275,7 +288,7 @@ pub fn fullscreen_on(hmon: windows::Win32::Graphics::Gdi::HMONITOR, mon: &RECT) 
             let overlay = ex & (WS_EX_TOOLWINDOW.0 | WS_EX_TRANSPARENT.0 | WS_EX_NOACTIVATE.0) != 0;
             let mut cloaked = 0u32;
             let _ = DwmGetWindowAttribute(h, DWMWA_CLOAKED, &mut cloaked as *mut _ as _, 4);
-            if pid != me && IsWindowVisible(h).as_bool() && !IsIconic(h).as_bool() && !overlay && cloaked == 0 && MonitorFromWindow(h, MONITOR_DEFAULTTONEAREST) == hmon {
+            if pid != me && IsWindowVisible(h).as_bool() && !IsIconic(h).as_bool() && !overlay && cloaked == 0 && MonitorFromWindow(h, MONITOR_DEFAULTTONEAREST) == hmon && !shell_overlay(h) {
                 // Bu ekrandaki en üstteki pencere: tam ekransa gizle. Tarayıcılar tam ekrana geçince de
                 // "büyütülmüş" işaretini korur; büyütülmüş normal pencere ise kenarlıkları yüzünden ekranın
                 // birkaç piksel dışına taşar. O yüzden büyütülmüşse ekranla birebir aynı olmalı.
@@ -286,3 +299,56 @@ pub fn fullscreen_on(hmon: windows::Win32::Graphics::Gdi::HMONITOR, mon: &RECT) 
         false
     }
 }
+
+/// Pencerenin uygulama kimliği (AUMID). Mağaza uygulamaları (ör. Windows Güvenliği)
+/// ApplicationFrameHost.exe içinde açılır; gerçek uygulama ancak bu kimlikle bulunur.
+pub fn window_aumid(h: HWND) -> Option<String> {
+    use windows::Win32::System::Com::StructuredStorage::PropVariantToStringAlloc;
+    use windows::Win32::UI::Shell::PropertiesSystem::{IPropertyStore, SHGetPropertyStoreForWindow, PROPERTYKEY};
+    // PKEY_AppUserModel_ID
+    const KEY: PROPERTYKEY = PROPERTYKEY { fmtid: windows::core::GUID::from_u128(0x9F4C2855_9F79_4B39_A8D0_E1D42DE1D5F3), pid: 5 };
+    let from_store = unsafe {
+        SHGetPropertyStoreForWindow::<_, IPropertyStore>(h).ok().and_then(|st| st.GetValue(&KEY).ok()).and_then(|v| {
+            let p = PropVariantToStringAlloc(&v).ok()?;
+            let s = p.to_string().ok();
+            windows::Win32::System::Com::CoTaskMemFree(Some(p.0 as _));
+            s
+        })
+    };
+    if let Some(s) = from_store.filter(|s| !s.is_empty()) {
+        return Some(s);
+    }
+    // Çerçevenin içindeki asıl pencerenin (CoreWindow) süreci paketliyse kimliği oradan alınır
+    let mut pids = vec![];
+    let mut pid = 0u32;
+    unsafe {
+        GetWindowThreadProcessId(h, Some(&mut pid));
+    }
+    pids.push(pid);
+    unsafe extern "system" fn child(c: HWND, lp: LPARAM) -> BOOL {
+        let v = &mut *(lp.0 as *mut Vec<u32>);
+        let mut pid = 0u32;
+        GetWindowThreadProcessId(c, Some(&mut pid));
+        if !v.contains(&pid) {
+            v.push(pid);
+        }
+        TRUE
+    }
+    unsafe {
+        let _ = EnumChildWindows(h, Some(child), LPARAM(&mut pids as *mut _ as isize));
+    }
+    pids.into_iter().rev().find_map(pid_aumid)
+}
+
+fn pid_aumid(pid: u32) -> Option<String> {
+    use windows::Win32::Storage::Packaging::Appx::GetApplicationUserModelId;
+    unsafe {
+        let p = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, false, pid).ok()?;
+        let mut buf = [0u16; 260];
+        let mut n = buf.len() as u32;
+        let r = GetApplicationUserModelId(p, &mut n, PWSTR(buf.as_mut_ptr()));
+        let _ = CloseHandle(p);
+        (r.is_ok() && n > 1).then(|| String::from_utf16_lossy(&buf[..n as usize - 1]))
+    }
+}
+

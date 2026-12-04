@@ -160,7 +160,7 @@ fn data_path(kind: &str, index: usize, ext: &str) -> PathBuf {
     crate::config::dir().join("widgets").join(format!("{kind}-{index}.{ext}"))
 }
 
-fn save_file(p: &PathBuf, data: &str) {
+pub(crate) fn save_file(p: &PathBuf, data: &str) {
     if let Some(d) = p.parent() {
         let _ = std::fs::create_dir_all(d);
     }
@@ -206,7 +206,7 @@ fn scan_photos(dir: &std::path::Path, depth: u32, out: &mut Vec<PathBuf>) {
 }
 
 /// Fareyle tıklanan widget'a klavye odağı ver (yazı yazmak için).
-fn take_focus(hwnd: HWND) {
+pub(crate) fn take_focus(hwnd: HWND) {
     unsafe {
         let fg = GetWindowThreadProcessId(GetForegroundWindow(), None);
         let me = windows::Win32::System::Threading::GetCurrentThreadId();

@@ -26,6 +26,8 @@ use crate::media::{self, MediaCmd, MediaInfo};
 use crate::monitors::{self, Monitor};
 use crate::notch::{self, Notch};
 use crate::notify;
+use crate::menubar::MenuBar;
+use crate::panel::Panel;
 use crate::settings::{Settings, SettingsOut, SETTINGS_WND};
 use crate::launcher::{self, Launcher, LauncherOut, LAUNCHER_WND};
 use crate::pet::{Ground, Pet};
@@ -80,11 +82,16 @@ pub enum Action {
     OpenUrl(String),
     ClearHistory,
     PickColor,
+    Settings,
+    /// Kenar panelini aç/kapat
+    Panel,
 }
 
 struct App {
     host: HWND,
     cfg: Config,
+    /// Son okunan config.toml'un ham tablosu
+    cfg_raw: toml::Table,
     cfg_mtime: Option<SystemTime>,
     monitors: Vec<Monitor>,
     bars: Vec<Bar>,
@@ -94,6 +101,8 @@ struct App {
     launcher: Option<Launcher>,
     launcher_closed: Option<std::time::Instant>,
     notch: Option<Notch>,
+    panel: Option<Panel>,
+    menubar: Option<MenuBar>,
     app_count: usize,
     sys: SysInfo,
     media_state: Arc<Mutex<MediaInfo>>,
@@ -133,6 +142,7 @@ macro_rules! ctx {
 impl App {
     fn build(&mut self) {
         self.monitors = monitors::list();
+        crate::side::configure(&self.cfg, self.host.0 as isize);
         crate::hotkeys::configure(self.cfg.bar.enabled && self.cfg.bar.hotkeys, self.cfg.bar.start_menu != "windows");
 
         if tray::set_enabled(self.cfg.bar.enabled && self.cfg.bar.show_tray, self.host.0 as isize) {
@@ -174,14 +184,44 @@ impl App {
             }
         }
 
+        self.menubar = None;
+        if self.cfg.menubar.enabled {
+            if let Some(m) = self.monitors.iter().find(|m| m.primary).or(self.monitors.first()).copied() {
+                let ctx = ctx!(self);
+                let mb = MenuBar::new(&ctx, m).ok();
+                self.menubar = mb;
+            }
+        }
+
+        self.build_notch();
+        self.build_panel();
+        self.build_pet();
+    }
+
+    fn build_notch(&mut self) {
         self.notch = None;
         if !self.monitors.is_empty() {
             let i = self.cfg.notch.monitor.clamp(1, self.monitors.len()) - 1;
             let ctx = ctx!(self);
-            let notch = Notch::new(&ctx, self.monitors[i], &self.cfg.notch.mode, &self.cfg.notch.edge, self.cfg.notch.offset, self.cfg.notch.locked).ok();
+            let n = &self.cfg.notch;
+            let notch = Notch::new(&ctx, self.monitors[i], &n.mode, &n.edge, n.offset, n.locked, &n.tabs).ok();
             self.notch = notch;
         }
+    }
 
+    fn build_panel(&mut self) {
+        self.panel = None;
+        crate::hotkeys::set_panel(self.cfg.panel.enabled);
+        if self.cfg.panel.enabled {
+            if let Some(m) = self.monitors.iter().find(|m| m.primary).or(self.monitors.first()).copied() {
+                let ctx = ctx!(self);
+                let panel = Panel::new(&ctx, m).ok();
+                self.panel = panel;
+            }
+        }
+    }
+
+    fn build_pet(&mut self) {
         self.pet = None;
         self.app_count = self.bars.first().map(|b| b.app_count()).unwrap_or(0);
         if self.cfg.pet.enabled && !self.monitors.is_empty() {
@@ -202,7 +242,7 @@ impl App {
     }
 
     fn feed_cfg(cfg: &Config) -> FeedCfg {
-        let gh_widget = cfg.widgets.iter().any(|w| w.enabled && w.kind == "github");
+        let gh_widget = cfg.widgets.iter().any(|w| w.enabled && w.kind == "github") || crate::side::uses(cfg, "github") || crate::panel::uses(cfg, "github");
         FeedCfg { ics: cfg.calendar.ics.clone(), github: cfg.github.enabled || gh_widget }
     }
 
@@ -274,6 +314,8 @@ impl App {
     fn rebuild(&mut self) {
         self.pet = None;
         self.notch = None;
+        self.panel = None;
+        self.menubar = None;
         self.bars.clear();
         self.widgets.clear();
         self.build();
@@ -287,12 +329,36 @@ impl App {
                 if c.weather != self.cfg.weather {
                     let _ = self.weather_tx.send(c.weather.clone());
                 }
-                if c.calendar != self.cfg.calendar || c.github != self.cfg.github {
+                if Self::feed_cfg(&c) != Self::feed_cfg(&self.cfg) {
                     let _ = self.feed_tx.send(Self::feed_cfg(&c));
                 }
+                // Yalnızca değişen bölümlerin pencereleri yeniden kurulur; her şeyi baştan kurmak
+                // (manzara görselleri dahil) ayarlarda her tıklamada ekranı bir an donduruyordu
+                let raw = config::raw();
+                let changed: Vec<String> = raw.keys().chain(self.cfg_raw.keys()).filter(|k| raw.get(*k) != self.cfg_raw.get(*k)).cloned().collect();
                 self.cfg = c;
-                self.refresh_wallpaper_accent();
-                self.rebuild();
+                self.cfg_raw = raw;
+                const LIGHT: [&str; 7] = ["notch", "panel", "pet", "sound", "calendar", "github", "weather"];
+                if !changed.iter().all(|k| LIGHT.contains(&k.as_str())) {
+                    self.refresh_wallpaper_accent();
+                    self.rebuild();
+                    return;
+                }
+                let has = |k: &str| changed.iter().any(|c| c == k);
+                if has("notch") {
+                    self.build_notch();
+                }
+                if has("panel") {
+                    self.build_panel();
+                }
+                if has("pet") {
+                    self.build_pet();
+                }
+                self.paint_all(true);
+                let ctx = ctx!(self);
+                if let Some(st) = self.settings.as_mut() {
+                    st.draw(&ctx);
+                }
             }
             Err(e) => util::message_box(&e),
         }
@@ -302,6 +368,12 @@ impl App {
         let ctx = ctx!(self);
         for b in &mut self.bars {
             b.paint(&ctx, force);
+        }
+        if let Some(p) = self.panel.as_mut() {
+            p.paint(&ctx);
+        }
+        if let Some(m) = self.menubar.as_mut() {
+            m.paint(&ctx, force);
         }
         if self.feeds.quiet {
             return;
@@ -506,6 +578,14 @@ impl App {
             }
             Action::PinnedMenu(p) => self.pinned_menu(p),
             Action::PickColor => self.start_picker(),
+            Action::Settings => self.open_settings(),
+            Action::Panel => {
+                let ctx = ctx!(self);
+                match self.panel.as_mut() {
+                    Some(p) => p.toggle(&ctx),
+                    None => util::send_win(Some(windows::Win32::UI::Input::KeyboardAndMouse::VK_A)),
+                }
+            }
             Action::ClearHistory => self.feeds.history.clear(),
             Action::Launcher => self.toggle_launcher(),
             Action::OpenUrl(u) => unsafe {
@@ -547,6 +627,7 @@ impl App {
         const HIDE_APP: u32 = 8;
         const PIN: u32 = 9;
         const END_TASK: u32 = 10;
+        const FAVORITE: u32 = 11;
         const WIN_BASE: u32 = 100;
         let Some(&first) = wins.first() else { return };
         let h = util::hwnd(first);
@@ -558,6 +639,11 @@ impl App {
             .unwrap_or_else(|| window_title(h));
 
         let mut e = vec![Entry::Header(name)];
+        let shell = path.as_deref().is_some_and(|p| Path::new(p).file_name().is_some_and(|n| n.eq_ignore_ascii_case("explorer.exe")));
+        if !shell {
+            e.push(Entry::item(END_TASK, tr("Görevi sonlandır"), '\u{E894}'));
+            e.push(Entry::Sep);
+        }
         if wins.len() > 1 {
             for (i, w) in wins.iter().enumerate() {
                 e.push(Entry::item(WIN_BASE + i as u32, window_title(util::hwnd(*w)), '\u{E737}'));
@@ -569,6 +655,9 @@ impl App {
         if path.is_some() {
             e.push(Entry::item(NEW, tr("Yeni pencere"), '\u{E710}'));
             e.push(Entry::item(PIN, if pinned { tr("Sabitlemeyi kaldır") } else { tr("Görev çubuğuna sabitle") }, if pinned { '\u{E77A}' } else { '\u{E718}' }));
+            if self.panel.is_some() && !path.as_deref().is_some_and(crate::panel::is_favorite) {
+                e.push(Entry::item(FAVORITE, tr("Kenar paneline ekle"), '\u{E728}'));
+            }
             e.push(Entry::item(LOCATION, tr("Dosya konumunu aç"), '\u{E838}'));
             e.push(Entry::item(HIDE_APP, tr("Görev çubuğunda gösterme"), '\u{ED1A}'));
             e.push(Entry::Sep);
@@ -591,14 +680,10 @@ impl App {
             e.push(Entry::Sep);
             e.push(Entry::item(CLOSE, if i18n::en() { format!("Close all windows ({})", wins.len()) } else { format!("Tüm pencereleri kapat ({})", wins.len()) }, '\u{E8BB}'));
         }
-        let shell = path.as_deref().is_some_and(|p| Path::new(p).file_name().is_some_and(|n| n.eq_ignore_ascii_case("explorer.exe")));
-        if !shell {
-            e.push(Entry::item(END_TASK, tr("Görevi sonlandır"), '\u{E894}'));
-        }
 
         let Some(cmd) = self.popup(e) else { return };
         if let Some(f) = cmd.checked_sub(RECENT_BASE).and_then(|i| recent.get(i as usize)) {
-            util::open_path(Path::new(f));
+            open_recent(path.as_deref().unwrap_or_default(), f);
             return;
         }
         unsafe {
@@ -617,6 +702,11 @@ impl App {
                 PIN => {
                     if let Some(p) = &path {
                         self.toggle_pin(p);
+                    }
+                }
+                FAVORITE => {
+                    if let Some(p) = &path {
+                        crate::panel::add_favorite(p, None);
                     }
                 }
                 HIDE_APP => {
@@ -655,7 +745,9 @@ impl App {
     }
 
     fn recent_menu(exe: &str, e: &mut Vec<Entry>) -> Vec<String> {
-        let files = crate::system::recent_files(exe, 8);
+        // VS Code: son açılan projeler (klasörler)
+        let code = crate::vscode::is_code_path(exe);
+        let files = if code { crate::vscode::recent(8).into_iter().map(|p| p.path).collect() } else { crate::system::recent_files(exe, 8) };
         if !files.is_empty() {
             let items = files
                 .iter()
@@ -666,7 +758,8 @@ impl App {
                     Entry::item(RECENT_BASE + i as u32, name, glyph)
                 })
                 .collect();
-            e.push(Entry::Sub { label: tr("Son kullanılanlar").into(), glyph: Some('\u{E81C}'), items });
+            let label = if code { tr("Son projeler") } else { tr("Son kullanılanlar") };
+            e.push(Entry::Sub { label: label.into(), glyph: Some('\u{E81C}'), items });
             e.push(Entry::Sep);
         }
         files
@@ -750,20 +843,20 @@ impl App {
         const OPEN: u32 = 1;
         const UNPIN: u32 = 2;
         const LOCATION: u32 = 3;
+        const FAVORITE: u32 = 4;
         let name = util::file_description(&path)
             .or_else(|| Path::new(&path).file_stem().map(|s| s.to_string_lossy().into_owned()))
             .unwrap_or_else(|| path.clone());
         let mut e = vec![Entry::Header(name)];
         let recent = Self::recent_menu(&path, &mut e);
-        e.extend([
-            Entry::item(OPEN, tr("Aç"), '\u{E8A7}'),
-            Entry::item(LOCATION, tr("Dosya konumunu aç"), '\u{E838}'),
-            Entry::Sep,
-            Entry::item(UNPIN, tr("Sabitlemeyi kaldır"), '\u{E77A}'),
-        ]);
+        e.extend([Entry::item(OPEN, tr("Aç"), '\u{E8A7}'), Entry::item(LOCATION, tr("Dosya konumunu aç"), '\u{E838}')]);
+        if self.panel.is_some() && !crate::panel::is_favorite(&path) {
+            e.push(Entry::item(FAVORITE, tr("Kenar paneline ekle"), '\u{E728}'));
+        }
+        e.extend([Entry::Sep, Entry::item(UNPIN, tr("Sabitlemeyi kaldır"), '\u{E77A}')]);
         let pick = self.popup(e);
         if let Some(f) = pick.and_then(|i| i.checked_sub(RECENT_BASE)).and_then(|i| recent.get(i as usize)) {
-            util::open_path(Path::new(f));
+            open_recent(&path, f);
             return;
         }
         match pick {
@@ -775,7 +868,23 @@ impl App {
                 ShellExecuteW(None, w!("open"), w!("explorer.exe"), &args, None, SW_SHOWNORMAL);
             },
             Some(UNPIN) => self.toggle_pin(&path),
+            Some(FAVORITE) => {
+                crate::panel::add_favorite(&path, None);
+            }
             _ => {}
+        }
+    }
+
+    /// Başlatıcıda sağ tık: uygulamayı kenar paneline ekle
+    fn favorite_menu(&mut self, target: &str, name: Option<&str>) {
+        if self.panel.is_none() {
+            return;
+        }
+        let added = crate::panel::is_favorite(target);
+        let label = if added { tr("Kenar panelinde var") } else { tr("Kenar paneline ekle") };
+        let e = vec![Entry::item(1, label, if added { '\u{E73E}' } else { '\u{E728}' })];
+        if self.popup(e) == Some(1) && !added {
+            crate::panel::add_favorite(target, name);
         }
     }
 
@@ -990,6 +1099,12 @@ impl App {
                         self.paint_all(false);
                     }
                 },
+                crate::hotkeys::WM_APP_PANEL => {
+                    let ctx = ctx!(self);
+                    if let Some(p) = self.panel.as_mut() {
+                        p.toggle(&ctx);
+                    }
+                }
                 crate::hotkeys::WM_APP_PICK => {
                     crate::hotkeys::set_picking(false);
                     let color = self.picker.take().and_then(|p| p.color());
@@ -1005,6 +1120,17 @@ impl App {
                 WM_COPYDATA => match notify::parse(lp) {
                     Some(notify::Incoming::Notice(n)) => {
                         self.notify(n);
+                        return Some(LRESULT(1));
+                    }
+                    Some(notify::Incoming::Ask(a)) => {
+                        match self.notch.as_mut() {
+                            Some(nt) if self.cfg.notch.approvals && !self.feeds.quiet => {
+                                crate::sound::notify(&self.cfg.sound, "attention");
+                                nt.ask(a);
+                            }
+                            // Çentik yoksa soru hemen terminale bırakılır
+                            _ => notify::answer(a.reply, 0),
+                        }
                         return Some(LRESULT(1));
                     }
                     Some(notify::Incoming::Agent(ev)) => {
@@ -1038,7 +1164,34 @@ impl App {
                     self.open_settings();
                 }
                 Some(LauncherOut::Power) => self.power_menu(),
+                Some(LauncherOut::Favorite(target, name)) => self.favorite_menu(&target, Some(&name)),
                 None => {}
+            }
+            return Some(LRESULT(0));
+        }
+
+        if self.menubar.as_ref().is_some_and(|m| m.hwnd == hwnd) {
+            let ctx = ctx!(self);
+            if msg == WM_TIMER {
+                self.menubar.as_mut()?.on_timer(&ctx);
+                return Some(LRESULT(0));
+            }
+            let out = self.menubar.as_mut()?.handle(msg, wp, lp, &ctx)?;
+            if let Some(a) = out {
+                self.act(hwnd, a);
+            }
+            return Some(LRESULT(0));
+        }
+
+        if self.panel.as_ref().is_some_and(|p| p.hwnd == hwnd) {
+            let ctx = ctx!(self);
+            if msg == WM_TIMER {
+                self.panel.as_mut()?.on_timer(wp.0, &ctx);
+                return Some(LRESULT(0));
+            }
+            let out = self.panel.as_mut()?.handle(msg, wp, lp, &ctx)?;
+            if let Some(a) = out {
+                self.act(hwnd, a);
             }
             return Some(LRESULT(0));
         }
@@ -1198,6 +1351,13 @@ unsafe extern "system" fn win_event(
     }
 }
 
+/// Uygulamanın son kullanılanlarından birini açar (VS Code projeleri VS Code'da açılır)
+fn open_recent(exe: &str, f: &str) {
+    if !(crate::vscode::is_code_path(exe) && crate::vscode::open(f)) {
+        util::open_path(Path::new(f));
+    }
+}
+
 pub fn create_layered(ex: WINDOW_EX_STYLE) -> Result<HWND> {
     unsafe {
         let inst = GetModuleHandleW(None)?;
@@ -1311,6 +1471,7 @@ pub fn run() -> Result<()> {
         let mut app = App {
             host,
             cfg,
+            cfg_raw: config::raw(),
             cfg_mtime: config::mtime(),
             monitors: Vec::new(),
             bars: Vec::new(),
@@ -1319,6 +1480,8 @@ pub fn run() -> Result<()> {
             settings: None,
             launcher: None,
             launcher_closed: None,
+            panel: None,
+            menubar: None,
             notch: None,
             app_count: 0,
             sys,

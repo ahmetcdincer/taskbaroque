@@ -45,31 +45,33 @@ fn brackets(s: &Surface, r: Rect, c: Color) {
     }
 }
 
-pub fn tile(s: &Surface, r: Rect, pal: &Palette, active: bool, hover: bool) {
+/// `hover`: 0..1, fare gelince yumuşakça artar
+pub fn tile(s: &Surface, r: Rect, pal: &Palette, active: bool, hover: f32) {
     let t = pal.text;
+    let hover = hover.clamp(0.0, 1.0);
     match pal.tiles {
         Tiles::None => {
             if active {
-                s.fill_round(r, 8.0, t.alpha(0.11));
-            } else if hover {
-                s.fill_round(r, 8.0, t.alpha(0.06));
+                s.fill_round(r, 8.0, t.alpha(0.11 + 0.03 * hover));
+            } else if hover > 0.0 {
+                s.fill_round(r, 8.0, t.alpha(0.07 * hover));
             }
         }
         Tiles::Glass => {
-            let fill = if active { 0.16 } else if hover { 0.12 } else { 0.07 };
+            let fill = if active { 0.16 } else { 0.07 + 0.05 * hover };
             s.fill_round(r, 9.0, t.alpha(fill));
             s.fill_round_grad(r, 9.0, &[t.alpha(0.08), t.alpha(0.0)], true);
             let edge = if active { pal.accent.alpha(0.7) } else { t.alpha(0.14) };
             s.stroke_round(r.inset(0.5), 8.5, 1.0, edge);
         }
         Tiles::Solid => {
-            s.fill_round(r, 9.0, Color::rgba(0, 0, 0, if hover { 70 } else { 100 }));
+            s.fill_round(r, 9.0, Color::rgba(0, 0, 0, (100.0 - 30.0 * hover) as u8));
             s.fill_round_grad(r, 9.0, &[t.alpha(0.07), t.alpha(0.0)], true);
             let edge = if active { pal.accent.alpha(0.8) } else { t.alpha(0.07) };
             s.stroke_round(r.inset(0.5), 8.5, 1.0, edge);
         }
         Tiles::Outline => {
-            let fill = if active { pal.accent.alpha(0.14) } else if hover { t.alpha(0.08) } else { t.alpha(0.03) };
+            let fill = if active { pal.accent.alpha(0.14) } else { t.alpha(0.03 + 0.05 * hover) };
             s.fill_round(r, 3.0, fill);
             let edge = if active { pal.accent } else { pal.border[0] };
             s.stroke_round(r.inset(0.75), 2.5, 1.5, edge);

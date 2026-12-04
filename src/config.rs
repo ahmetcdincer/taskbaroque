@@ -17,7 +17,7 @@ wallpaper_accent = false  # true: vurgu rengi duvar kağıdından alınır
 
 [theme]
 # Hazır temalar: gece, aydinlik, aurora, cam, neon, orman, metal, retro, pastel, minimal,
-# gunbatimi, amoled (sağ tık menüsü > Tema ile de değiştirilebilir)
+# gunbatimi, amoled, obsidyen, geceyarisi, murdum, bordo (sağ tık menüsü > Tema ile de değiştirilebilir)
 # ya da aşağıdaki [themes.*] adlarından biri.
 preset = "gece"
 # Seçili temanın tek tek ayarlarını ezmek için açın:
@@ -70,8 +70,13 @@ show_clock = true
 show_tray = true          # bildirim alanı (arka planda çalışan programların simgeleri)
 terrain = true            # çubuğun iki yanında pet'in dolaştığı arazi
 terrain_style = "road"    # "road" (tünelli yol) | "mountains" | "winter_cozy" | "istanbul" | "antalya" | "moon" | "space" | "stadium"
+                          # | "galaxy" (galaksi) | "developer" (yazılım dünyası) | "construction" (inşaat alanı): hareketli
 car = true                # yolda dolaşan araba
-show = true               # ay ve uzay manzarasında uzaylı savaşı, stadyumda gol atağı
+show = true               # ay ve uzay manzarasında uzaylı savaşı, stadyumda gol atağı, hareketli manzaralarda karakterler
+# Çubuğun yanlarındaki küçük widget'lar (ilk yazılan çubuğa en yakın; tam genişlikte görünmez):
+# clock, weather, media, sysmon, markets, github
+side_left = []
+side_right = []
 hotkeys = true            # Win+1…9 çubuktaki uygulamaları açar, Alt+Boşluk başlatıcıyı açar
 start_icon = ""           # Başlat düğmesi için görsel (png/jpg/ico yolu); boşsa Windows logosu
 clock_seconds = false
@@ -85,10 +90,22 @@ monitor = 1
 edge = "top"              # "top" (üst kenar) | "left" (sol kenar, dikey) | "right" (sağ kenar, dikey)
 offset = 0.5              # kenar boyunca konum: 0 = baş, 0.5 = orta, 1 = son
 locked = false            # true: sürükleyerek taşınamaz (boş yerinden tutup sürükleyerek yer değiştirilir)
+approvals = true          # Claude Code izin isterse çentikte İzin ver / Reddet / Terminalde sorulur
+approval_wait = 120       # bu kadar saniye yanıt gelmezse soru terminale düşer
+
+[panel]
+# Kenar paneli: fare ekranın sağ kenarının ortasında biraz bekleyince ya da Win+Alt+Sağ ile açılır
+enabled = true
+# Yukarıdan aşağı sıra: "clock" (saat ve hava) | "actions" (ekran alıntısı, renk seç, kilitle, ayarlar) | "media"
+# | "favorites" (favoriler ve gruplar) | "sysmon" | "markets" | "github" | "vscode" (son VS Code projeleri)
+# | "notes" (hızlı not).
+# Favorilere dosya, klasör ya da program sürükleyebilirsin.
+sections = ["clock", "actions", "media", "favorites", "sysmon", "github", "vscode", "notes"]
 
 [pet]
 enabled = true
 kind = "chameleon"        # "chameleon" (bukalemun) | "firefly" (ateş böceği) | "fox" (tilki) | "hedgehog" (kirpi)
+                          # | "puppy" | "cat_orange" | "cat_black" | "cat_grey" | "wolfdog" | "duck" (lastik ördek) | "parrot" (papağan)
 monitor = 1               # hangi ekranda başlasın (sürükleyerek başka ekrana taşınabilir)
 size = 1.0
 
@@ -137,7 +154,7 @@ wallpaper_accent = false  # true: the accent color is taken from the wallpaper
 
 [theme]
 # Built-in themes: gece, aydinlik, aurora, cam, neon, orman, metal, retro, pastel, minimal,
-# gunbatimi, amoled (also from right-click menu > Theme)
+# gunbatimi, amoled, obsidyen, geceyarisi, murdum, bordo (also from right-click menu > Theme)
 # or one of the [themes.*] names below.
 preset = "gece"
 # Uncomment to override single settings of the selected theme:
@@ -190,8 +207,13 @@ show_clock = true
 show_tray = true          # notification area (icons of programs running in the background)
 terrain = true            # ground on both sides of the bar where the pet walks
 terrain_style = "road"    # "road" (road with tunnels) | "mountains" | "winter_cozy" | "istanbul" | "antalya" | "moon" | "space" | "stadium"
+                          # | "galaxy" | "developer" | "construction": animated
 car = true                # car driving on the road
-show = true               # alien fight on the moon and space scenes, a goal attack on the stadium
+show = true               # alien fight on the moon and space scenes, a goal attack on the stadium, characters in the animated scenes
+# Small widgets beside the bar (the first one is closest to the bar; not shown in full width):
+# clock, weather, media, sysmon, markets, github
+side_left = []
+side_right = []
 hotkeys = true            # Win+1…9 opens bar apps, Alt+Space opens the launcher
 start_icon = ""           # image for the Start button (png/jpg/ico path); empty = Windows logo
 clock_seconds = false
@@ -205,10 +227,22 @@ monitor = 1
 edge = "top"              # "top" (top edge) | "left" (left edge, vertical) | "right" (right edge, vertical)
 offset = 0.5              # position along the edge: 0 = start, 0.5 = middle, 1 = end
 locked = false            # true: can't be dragged (drag it by an empty spot to move it)
+approvals = true          # when Claude Code asks for permission, Allow / Deny / In terminal appears in the notch
+approval_wait = 120       # after this many seconds without an answer the question falls back to the terminal
+
+[panel]
+# Side panel: opens when the mouse rests in the middle of the right screen edge, or with Win+Alt+Right
+enabled = true
+# Top to bottom: "clock" (clock and weather) | "actions" (screenshot, color picker, lock, settings) | "media"
+# | "favorites" (favorites and groups) | "sysmon" | "markets" | "github" | "vscode" (recent VS Code projects)
+# | "notes" (quick note).
+# Drag files, folders or programs onto favorites.
+sections = ["clock", "actions", "media", "favorites", "sysmon", "github", "vscode", "notes"]
 
 [pet]
 enabled = true
 kind = "chameleon"        # "chameleon" | "firefly" | "fox" | "hedgehog"
+                          # | "puppy" | "cat_orange" | "cat_black" | "cat_grey" | "wolfdog" | "duck" | "parrot"
 monitor = 1               # screen to start on (can be dragged to another screen)
 size = 1.0
 
@@ -259,9 +293,41 @@ pub struct Config {
     pub widgets: Vec<WidgetCfg>,
     pub pet: PetCfg,
     pub notch: NotchCfg,
+    pub panel: PanelCfg,
+    #[serde(default)]
+    pub menubar: MenubarCfg,
     pub calendar: CalendarCfg,
     pub github: GithubCfg,
     pub sound: SoundCfg,
+}
+
+/// Ekranın sağ kenarından açılan panel
+/// macOS düzenindeki üst menü çubuğu (menubar.rs)
+#[derive(Deserialize, Clone, Debug, PartialEq)]
+#[serde(default)]
+pub struct MenubarCfg {
+    pub enabled: bool,
+    pub seconds: bool,
+}
+
+impl Default for MenubarCfg {
+    fn default() -> Self {
+        MenubarCfg { enabled: false, seconds: false }
+    }
+}
+
+#[derive(Deserialize, Clone, Debug, PartialEq)]
+#[serde(default)]
+pub struct PanelCfg {
+    pub enabled: bool,
+    /// Bölümler, yukarıdan aşağı (panel::SECTIONS)
+    pub sections: Vec<String>,
+}
+
+impl Default for PanelCfg {
+    fn default() -> Self {
+        PanelCfg { enabled: true, sections: ["clock", "actions", "media", "favorites", "sysmon", "github", "vscode", "notes"].map(String::from).to_vec() }
+    }
 }
 
 #[derive(Deserialize, Clone, Debug, Default, PartialEq)]
@@ -376,9 +442,9 @@ theme_fields! {
     brackets: bool,
 }
 
-pub const PRESET_KEYS: [&str; 12] = [
+pub const PRESET_KEYS: [&str; 16] = [
     "gece", "aydinlik", "aurora", "cam", "neon", "orman", "metal", "retro", "pastel", "minimal",
-    "gunbatimi", "amoled",
+    "gunbatimi", "amoled", "obsidyen", "geceyarisi", "murdum", "bordo",
 ];
 
 const PRESETS_TOML: &str = r##"
@@ -557,6 +623,52 @@ text_dim = "#FFFFFF80"
 background = "#000000F2"
 bar_background = "#000000FF"
 radius = 8
+
+[obsidyen]
+name = "Obsidyen (siyah geçiş)"
+accent = "#E5E7EB"
+text = "#FFFFFF"
+text_dim = "#FFFFFF8C"
+background = "#0A0A0CF2"
+bar_background = "#0A0A0CFA"
+bar_gradient = ["#34343BFA", "#131316FA", "#000000FA"]
+gradient_vertical = true
+border = ["#FFFFFF2E", "#FFFFFF0A"]
+border_vertical = true
+radius = 12
+
+[geceyarisi]
+name = "Gece yarısı (siyah–lacivert)"
+accent = "#6EA8FF"
+text = "#FFFFFF"
+text_dim = "#FFFFFF8C"
+background = "#060A16F2"
+bar_background = "#060A16FA"
+bar_gradient = ["#000000FA", "#0B1E47FA"]
+border = ["#FFFFFF14", "#5B8DEF59"]
+radius = 14
+
+[murdum]
+name = "Mürdüm (siyah–mor)"
+accent = "#C792FF"
+text = "#FFFFFF"
+text_dim = "#FFFFFF8C"
+background = "#0D0715F2"
+bar_background = "#0D0715FA"
+bar_gradient = ["#000000FA", "#351453FA"]
+border = ["#FFFFFF14", "#A56BE359"]
+radius = 14
+
+[bordo]
+name = "Kor (siyah–bordo)"
+accent = "#FF7A6B"
+text = "#FFFFFF"
+text_dim = "#FFFFFF8C"
+background = "#140708F2"
+bar_background = "#140708FA"
+bar_gradient = ["#000000FA", "#4A1018FA"]
+border = ["#FFFFFF14", "#E0606059"]
+radius = 14
 "##;
 
 fn presets() -> &'static BTreeMap<String, ThemeColors> {
@@ -726,6 +838,9 @@ pub struct BarCfg {
     pub car: bool,
     /// Uzay ve stadyum manzaralarındaki kısa sahneler
     pub show: bool,
+    /// Çubuğun yanlarındaki küçük widget'lar; ilki çubuğa en yakın (bkz. side.rs)
+    pub side_left: Vec<String>,
+    pub side_right: Vec<String>,
     pub hotkeys: bool,
     pub start_icon: String,
     pub clock_seconds: bool,
@@ -734,6 +849,10 @@ pub struct BarCfg {
     pub hidden_apps: Vec<String>,
     pub pinned: Vec<String>,
     pub start_menu: String,
+    /// macOS gibi büyütme: fare yaklaşınca simgeler ve komşuları büyür. Boşsa yalnızca dock'ta açık.
+    pub magnify: Option<bool>,
+    /// Fare tam üstündeyken simgenin büyüklüğü (1.2 - 2.2)
+    pub magnify_scale: f32,
 }
 
 impl Default for BarCfg {
@@ -745,6 +864,8 @@ impl Default for BarCfg {
             hidden_apps: Vec::new(),
             pinned: Vec::new(),
             start_menu: "launcher".into(),
+            magnify: None,
+            magnify_scale: 1.6,
             position: "bottom".into(),
             style: "floating".into(),
             height: 44.0,
@@ -760,6 +881,8 @@ impl Default for BarCfg {
             terrain_style: "road".into(),
             car: true,
             show: true,
+            side_left: Vec::new(),
+            side_right: Vec::new(),
             hotkeys: true,
             start_icon: String::new(),
             clock_seconds: false,
@@ -783,6 +906,14 @@ impl BarCfg {
     pub fn top(&self) -> bool {
         self.position == "top"
     }
+    pub fn magnify(&self) -> bool {
+        self.magnify.unwrap_or(self.dock())
+    }
+
+    pub fn magnify_scale(&self) -> f32 {
+        self.magnify_scale.clamp(1.2, 2.2)
+    }
+
     pub fn total_height(&self) -> f32 {
         self.height.clamp(28.0, 96.0) + if self.floating() { self.margin.max(0.0) * 2.0 } else { 0.0 }
     }
@@ -799,12 +930,38 @@ pub struct NotchCfg {
     pub offset: f32,
     /// Kilitliyken sürükleyerek taşınamaz
     pub locked: bool,
+    /// Açılınca gösterilen sekmeler (notch::TABS anahtarları); boşsa hepsi
+    pub tabs: Vec<String>,
+    /// Agent onay istekleri çentikte İzin ver / Reddet düğmeleriyle sorulsun
+    pub approvals: bool,
+    /// Yanıt bu kadar saniye gelmezse soru terminale düşer
+    pub approval_wait: u64,
 }
+
+pub const NOTCH_TABS_DEFAULT: [&str; 11] = ["media", "mixer", "agenda", "agents", "github", "timer", "clipboard", "shelf", "quick", "screentime", "history"];
 
 impl Default for NotchCfg {
     fn default() -> Self {
-        NotchCfg { mode: "always".into(), monitor: 1, edge: "top".into(), offset: 0.5, locked: false }
+        NotchCfg {
+            mode: "always".into(),
+            monitor: 1,
+            edge: "top".into(),
+            offset: 0.5,
+            locked: false,
+            tabs: NOTCH_TABS_DEFAULT.map(String::from).to_vec(),
+            approvals: true,
+            approval_wait: 120,
+        }
     }
+}
+
+pub fn set_list(table: &str, key: &str, items: &[&str]) {
+    edit_array(table, key, |a| {
+        a.clear();
+        for k in items {
+            a.push(*k);
+        }
+    });
 }
 
 #[derive(Deserialize, Clone, Debug)]
@@ -824,7 +981,7 @@ impl Default for PetCfg {
     }
 }
 
-pub const PET_KINDS: [(&str, &str); 9] = [
+pub const PET_KINDS: [(&str, &str); 11] = [
     ("chameleon", "Bukalemun"),
     ("firefly", "Ateş böceği"),
     ("fox", "Tilki"),
@@ -834,6 +991,8 @@ pub const PET_KINDS: [(&str, &str); 9] = [
     ("cat_black", "Siyah kedi"),
     ("cat_grey", "Gri kedi"),
     ("wolfdog", "Kurt köpeği"),
+    ("duck", "Lastik ördek"),
+    ("parrot", "Papağan"),
 ];
 
 #[derive(Deserialize, Clone, Debug, PartialEq)]
@@ -911,6 +1070,11 @@ pub fn path() -> PathBuf {
 
 pub fn mtime() -> Option<SystemTime> {
     std::fs::metadata(path()).and_then(|m| m.modified()).ok()
+}
+
+/// Dosyanın ham hâli; yeniden yüklemede hangi bölümlerin değiştiğini bulmak için
+pub fn raw() -> toml::Table {
+    std::fs::read_to_string(path()).ok().and_then(|t| t.parse::<toml::Table>().ok()).unwrap_or_default()
 }
 
 pub fn load() -> Result<Config, String> {
@@ -1007,17 +1171,98 @@ pub fn set_pet(kind: Option<&str>) {
     });
 }
 
-pub fn set_bar_style(style: &str) {
+/// Hazır düzenler: (anahtar, ad). Seçilince çubuğun şekli, yeri ve üst menü çubuğu birlikte ayarlanır.
+pub const LAYOUTS: [(&str, &str); 7] = [
+    ("win11", "Görev çubuğu"),
+    ("win10", "Windows 10"),
+    ("floating", "Yüzen"),
+    ("modular", "Modüler"),
+    ("dock", "Dock"),
+    ("macos", "macOS"),
+    ("top", "Üst panel"),
+];
+
+/// Şu anki ayarların hangi hazır düzene uyduğu
+pub fn layout_of(cfg: &Config) -> &'static str {
+    let b = &cfg.bar;
+    match () {
+        _ if b.dock() && cfg.menubar.enabled => "macos",
+        _ if b.dock() => "dock",
+        _ if b.modular() => "modular",
+        _ if b.floating() => "floating",
+        _ if b.top() => "top",
+        _ if b.align == "left" => "win10",
+        _ => "win11",
+    }
+}
+
+pub fn set_layout(key: &str) {
+    let (style, position, align, menubar) = match key {
+        "win10" => ("full", "bottom", "left", false),
+        "floating" => ("floating", "bottom", "center", false),
+        "modular" => ("modular", "bottom", "center", false),
+        "dock" => ("dock", "bottom", "center", false),
+        "macos" => ("dock", "bottom", "center", true),
+        "top" => ("full", "top", "center", false),
+        _ => ("full", "bottom", "center", false),
+    };
     edit(|doc| {
-        if !doc.contains_key("bar") {
-            doc["bar"] = toml_edit::table();
+        for t in ["bar", "menubar"] {
+            if !doc.contains_key(t) {
+                doc[t] = toml_edit::table();
+            }
         }
         doc["bar"]["style"] = toml_edit::value(style);
+        doc["bar"]["position"] = toml_edit::value(position);
+        doc["bar"]["align"] = toml_edit::value(align);
+        // Büyütme düzenin varsayılanına döner (yalnızca dock'ta açık)
+        if let Some(t) = doc["bar"].as_table_mut() {
+            t.remove("magnify");
+        }
+        doc["menubar"]["enabled"] = toml_edit::value(menubar);
     });
 }
 
-pub const BAR_STYLES: [(&str, &str); 4] =
-    [("floating", "Yuvarlak"), ("modular", "Modüler"), ("dock", "Dock"), ("full", "Tam genişlik")];
+/// Kullanıcının seçtiği renkleri temanın üstüne yazar. `which`: accent, bar, text
+pub fn set_custom_color(which: &str, c: crate::gfx::Color) {
+    let hex = |c: crate::gfx::Color, a: u8| {
+        let b = |v: f32| (v.clamp(0.0, 1.0) * 255.0).round() as u8;
+        format!("#{:02X}{:02X}{:02X}{:02X}", b(c.r), b(c.g), b(c.b), a)
+    };
+    edit(|doc| {
+        if !doc.contains_key("theme") {
+            doc["theme"] = toml_edit::table();
+        }
+        let t = &mut doc["theme"];
+        match which {
+            "accent" => t["accent"] = toml_edit::value(hex(c, 255)),
+            "text" => {
+                t["text"] = toml_edit::value(hex(c, 255));
+                t["text_dim"] = toml_edit::value(hex(c, 0x99));
+            }
+            _ => {
+                let dark = crate::gfx::Color { r: c.r * 0.6, g: c.g * 0.6, b: c.b * 0.6, a: 1.0 };
+                t["bar_background"] = toml_edit::value(hex(c, 0xE6));
+                t["background"] = toml_edit::value(hex(c, 0xF0));
+                let mut g = toml_edit::Array::new();
+                g.push(hex(c, 0xE6));
+                g.push(hex(dark, 0xE6));
+                t["bar_gradient"] = toml_edit::value(g);
+            }
+        }
+    });
+}
+
+/// Seçili temanın kendi renklerine döner
+pub fn reset_custom_colors() {
+    edit(|doc| {
+        if let Some(t) = doc.get_mut("theme").and_then(|t| t.as_table_mut()) {
+            for k in OVERRIDE_KEYS {
+                t.remove(k);
+            }
+        }
+    });
+}
 
 pub fn set_notch_mode(mode: &str) {
     edit(|doc| {
@@ -1133,6 +1378,9 @@ mod tests {
         let cfg: Config = toml::from_str(DEFAULT_CONFIG).expect("varsayılan config ayrıştırılmalı");
         assert_eq!(cfg.theme.preset, "gece");
         assert_eq!(cfg.widgets.len(), 4);
+        assert_eq!(cfg.panel, PanelCfg::default());
+        let en: Config = toml::from_str(DEFAULT_CONFIG_EN).expect("default config");
+        assert_eq!(en.panel, PanelCfg::default());
         let presets = presets();
         for k in PRESET_KEYS {
             let p = presets.get(k).unwrap_or_else(|| panic!("{k} tanımlı değil"));
@@ -1221,6 +1469,28 @@ pub fn set_pinned(paths: &[String]) {
         a.clear();
         for p in paths {
             a.push(p.as_str());
+        }
+    });
+}
+
+pub fn set_panel_sections(keys: &[&str]) {
+    edit_array("panel", "sections", |a| {
+        a.clear();
+        for k in keys {
+            a.push(*k);
+        }
+    });
+}
+
+/// `side`: "side_left" ya da "side_right"; widget listede varsa çıkarır, yoksa sona ekler.
+pub fn toggle_side(side: &str, kind: &str) {
+    edit_array("bar", side, |a| {
+        let pos = a.iter().position(|v| v.as_str() == Some(kind));
+        match pos {
+            Some(i) => {
+                a.remove(i);
+            }
+            None => a.push(kind),
         }
     });
 }

@@ -19,10 +19,15 @@ use crate::monitors::Monitor;
 use crate::settings::base_color;
 
 pub const LAUNCHER_WND: isize = 3;
-const W: f32 = 600.0;
-const H: f32 = 540.0;
+const W: f32 = 640.0;
+const H: f32 = 600.0;
 const COLS: usize = 6;
+const GRID_ROWS: usize = 4;
 const LIST_ROWS: usize = 9;
+/// Tüm uygulamalar listesinde satır yüksekliği
+const ROW_H: f32 = 40.0;
+const TOP: f32 = 92.0;
+const FOOT: f32 = 60.0;
 const WM_MOUSELEAVE_: u32 = 0x02A3;
 
 #[derive(Clone, Debug)]
@@ -106,6 +111,8 @@ pub enum LauncherOut {
     Close,
     Power,
     Settings,
+    /// Sağ tık: kenar paneline ekle (hedef, ad)
+    Favorite(String, String),
 }
 
 #[derive(Clone, Copy, PartialEq, Debug)]
@@ -113,7 +120,10 @@ enum Hit {
     Item(usize),
     Power,
     Settings,
+    Explorer,
     Search,
+    /// "Tüm uygulamalar ›" / "‹ Geri"
+    All,
 }
 
 const TIMER_OUTSIDE: usize = 7;
@@ -129,6 +139,9 @@ pub struct Launcher {
     shown: Vec<AppEntry>,
     icons: HashMap<String, Option<ID2D1Bitmap>>,
     counts: HashMap<String, u32>,
+    /// Tüm uygulamalar listesi açık mı; listenin kaydırması (satır)
+    all: bool,
+    scroll: usize,
 }
 
 impl Launcher {
@@ -159,6 +172,8 @@ impl Launcher {
             shown: Vec::new(),
             icons: HashMap::new(),
             counts: load_counts(),
+            all: false,
+            scroll: 0,
         };
         l.filter();
         l.draw(ctx);
@@ -180,14 +195,16 @@ impl Launcher {
     fn filter(&mut self) {
         let apps = APPS.lock().unwrap().clone().unwrap_or_default();
         let q = self.query.trim().to_lowercase();
-        self.shown = if q.is_empty() {
+        self.shown = if q.is_empty() && self.all {
+            apps.iter().cloned().collect()
+        } else if q.is_empty() {
             let mut v: Vec<AppEntry> = apps.iter().cloned().collect();
             v.sort_by(|a, b| {
                 let ca = self.counts.get(&a.id).copied().unwrap_or(0);
                 let cb = self.counts.get(&b.id).copied().unwrap_or(0);
                 cb.cmp(&ca).then_with(|| a.name.to_lowercase().cmp(&b.name.to_lowercase()))
             });
-            v.truncate(COLS * 4);
+            v.truncate(COLS * GRID_ROWS);
             v
         } else {
             let mut v: Vec<(u32, AppEntry)> = apps
@@ -213,6 +230,7 @@ impl Launcher {
             v.into_iter().map(|(_, a)| a).take(LIST_ROWS - 1).collect()
         };
         self.sel = 0;
+        self.scroll = 0;
     }
 
     fn icon(&mut self, id: &str) -> Option<ID2D1Bitmap> {
@@ -245,6 +263,11 @@ impl Launcher {
         true
     }
 
+    /// Listede görünen satır sayısı
+    fn visible_rows() -> usize {
+        ((H - TOP - 34.0 - FOOT - 8.0) / ROW_H) as usize
+    }
+
     pub fn draw(&mut self, ctx: &Ctx) {
         let p = &ctx.pal;
         let base = base_color(p);
@@ -252,62 +275,119 @@ impl Launcher {
         let dim = p.dim;
         let accent = Color { a: 1.0, ..p.accent };
         let searching = !self.query.trim().is_empty();
-        let shown = self.shown.clone();
-        let icons: Vec<Option<ID2D1Bitmap>> = shown.iter().map(|a| self.icon(&a.id)).collect();
+        let rows = Self::visible_rows();
+        // Yalnızca görünen öğelerin simgeleri yüklenir
+        let range = if self.all && !searching { self.scroll..(self.scroll + rows).min(self.shown.len()) } else { 0..self.shown.len() };
+        let ids: Vec<String> = self.shown[range.clone()].iter().map(|a| a.id.clone()).collect();
+        let icons: Vec<Option<ID2D1Bitmap>> = ids.iter().map(|id| self.icon(id)).collect();
+        let shown = &self.shown;
         let mut hits = Vec::new();
         let s = &self.surf;
         s.begin();
-        s.fill_round(Rect::new(0.0, 0.0, W, H), 0.0, base);
-        s.stroke_round(Rect::new(0.5, 0.5, W - 1.0, H - 1.0), 8.0, 1.0, white.alpha(0.08));
+        let full = Rect::new(0.0, 0.0, W, H);
+        s.fill_round(full, 0.0, base);
+        // Üstte vurgu renginden hafif bir parıltı
+        s.fill_round_grad(Rect::new(0.0, 0.0, W, 180.0), 0.0, &[accent.alpha(0.10), accent.alpha(0.0)], true);
+        s.stroke_round(Rect::new(0.5, 0.5, W - 1.0, H - 1.0), 8.0, 1.0, white.alpha(0.10));
 
-        let sb = Rect::new(24.0, 22.0, W - 48.0, 40.0);
-        s.fill_round(sb, 20.0, white.alpha(0.07));
-        s.stroke_round(sb.inset(0.5), 20.0, 1.0, accent.alpha(0.6));
-        s.glyph('\u{E721}', Rect::new(sb.x + 12.0, sb.y, 22.0, sb.h), 13.0, dim);
-        let tr_ = Rect::new(sb.x + 40.0, sb.y, sb.w - 56.0, sb.h);
+        // Arama kutusu
+        let sb = Rect::new(28.0, 26.0, W - 56.0, 42.0);
+        s.fill_round(sb, 12.0, white.alpha(0.08));
+        s.fill_round(Rect::new(sb.x + 1.0, sb.y + sb.h - 2.5, sb.w - 2.0, 2.0), 1.0, accent.alpha(if searching { 0.9 } else { 0.5 }));
+        s.glyph('\u{E721}', Rect::new(sb.x + 14.0, sb.y, 22.0, sb.h), 13.0, dim);
+        let tr_ = Rect::new(sb.x + 44.0, sb.y, sb.w - 60.0, sb.h);
         if self.query.is_empty() {
-            s.text(tr("Uygulama ara"), tr_, 13.5, 400, dim, Align::Left);
-            s.fill_round(Rect::new(tr_.x, sb.y + 11.0, 1.5, sb.h - 22.0), 0.5, white);
+            s.text(tr("Uygulama ya da dosya ara"), tr_, 13.5, 400, dim, Align::Left);
+            s.fill_round(Rect::new(tr_.x, sb.y + 12.0, 1.5, sb.h - 24.0), 0.5, white);
         } else {
             s.text(&self.query, tr_, 13.5, 500, white, Align::Left);
             let cx = tr_.x + s.measure(&self.query, 13.5, 500) + 2.0;
-            s.fill_round(Rect::new(cx.min(tr_.x + tr_.w), sb.y + 11.0, 1.5, sb.h - 22.0), 0.5, white);
+            s.fill_round(Rect::new(cx.min(tr_.x + tr_.w), sb.y + 12.0, 1.5, sb.h - 24.0), 0.5, white);
         }
         hits.push((sb, Hit::Search));
 
-        let top = 84.0;
-        if !searching {
+        let top = TOP;
+        let head = |title: &str, button: Option<&str>, hits: &mut Vec<(Rect, Hit)>| {
+            s.text(title, Rect::new(40.0, top, 300.0, 22.0), 13.0, 700, white, Align::Left);
+            if let Some(b) = button {
+                let bw = s.measure(b, 12.0, 600) + 24.0;
+                let r = Rect::new(W - 40.0 - bw, top - 2.0, bw, 26.0);
+                s.fill_round(r, 7.0, white.alpha(if self.hover == Some(Hit::All) { 0.14 } else { 0.07 }));
+                s.text(b, r, 12.0, 600, white, Align::Center);
+                hits.push((r, Hit::All));
+            }
+        };
+        let letter_icon = |ir: Rect, name: &str, size: f32| {
+            s.fill_round(ir, ir.w * 0.25, accent.alpha(0.3));
+            let letter: String = name.chars().next().unwrap_or('?').to_uppercase().collect();
+            s.text(&letter, ir, size, 700, white, Align::Center);
+        };
+
+        if !searching && !self.all {
             let any_used = shown.iter().any(|a| self.counts.get(&a.id).copied().unwrap_or(0) > 0);
-            s.text(if any_used { tr("Sık kullanılanlar") } else { tr("Uygulamalar") }, Rect::new(30.0, top, 300.0, 20.0), 12.5, 700, white, Align::Left);
-            let gw = (W - 48.0) / COLS as f32;
-            let gh = 88.0;
+            let title = if any_used { tr("Sık kullanılanlar") } else { tr("Uygulamalar") };
+            head(title, Some(&format!("{}  ›", tr("Tüm uygulamalar"))), &mut hits);
+            let gw = (W - 56.0) / COLS as f32;
+            let gh = 96.0;
             for (i, a) in shown.iter().enumerate() {
-                let r = Rect::new(24.0 + (i % COLS) as f32 * gw, top + 30.0 + (i / COLS) as f32 * gh, gw, gh - 6.0);
-                let hov = self.hover == Some(Hit::Item(i)) || self.sel == i;
-                if hov {
-                    s.fill_round(r.inset(2.0), 10.0, white.alpha(if self.hover == Some(Hit::Item(i)) { 0.09 } else { 0.06 }));
+                let r = Rect::new(28.0 + (i % COLS) as f32 * gw, top + 34.0 + (i / COLS) as f32 * gh, gw, gh - 6.0);
+                let hov = self.hover == Some(Hit::Item(i));
+                if hov || self.sel == i {
+                    s.fill_round(r.inset(3.0), 12.0, white.alpha(if hov { 0.09 } else { 0.06 }));
                 }
-                let ir = Rect::new(r.x + (r.w - 36.0) / 2.0, r.y + 10.0, 36.0, 36.0);
+                let lift = if hov { 2.0 } else { 0.0 };
+                let ir = Rect::new(r.x + (r.w - 40.0) / 2.0, r.y + 12.0 - lift, 40.0, 40.0);
                 match &icons[i] {
                     Some(b) => s.image(b, ir, 0.0),
-                    None => {
-                        s.fill_round(ir, 9.0, accent.alpha(0.3));
-                        let letter: String = a.name.chars().next().unwrap_or('?').to_uppercase().collect();
-                        s.text(&letter, ir, 16.0, 700, white, Align::Center);
-                    }
+                    None => letter_icon(ir, &a.name, 17.0),
                 }
-                s.text(&a.name, Rect::new(r.x + 4.0, r.y + 52.0, r.w - 8.0, 18.0), 11.0, 500, white, Align::Center);
+                s.text(&a.name, Rect::new(r.x + 6.0, r.y + 58.0, r.w - 12.0, 18.0), 11.5, 500, white, Align::Center);
                 hits.push((r, Hit::Item(i)));
             }
             if shown.is_empty() {
                 s.text(tr("Uygulamalar yükleniyor…"), Rect::new(0.0, top + 120.0, W, 22.0), 12.5, 500, dim, Align::Center);
             }
+        } else if !searching {
+            head(tr("Tüm uygulamalar"), Some(&format!("‹  {}", tr("Geri"))), &mut hits);
+            let mut last = ' ';
+            for (k, i) in range.clone().enumerate() {
+                let a = &shown[i];
+                let r = Rect::new(28.0, top + 34.0 + k as f32 * ROW_H, W - 56.0 - 10.0, ROW_H - 2.0);
+                let hov = self.hover == Some(Hit::Item(i));
+                if self.sel == i {
+                    s.fill_round(r, 10.0, accent.alpha(0.2));
+                } else if hov {
+                    s.fill_round(r, 10.0, white.alpha(0.07));
+                }
+                // Baş harf değişince solda harf
+                let first = a.name.chars().next().unwrap_or(' ').to_uppercase().next().unwrap_or(' ');
+                if first != last {
+                    s.text(&first.to_string(), Rect::new(r.x + 4.0, r.y, 22.0, r.h), 12.0, 700, accent, Align::Center);
+                    last = first;
+                }
+                let ir = Rect::new(r.x + 32.0, r.y + 5.0, 28.0, 28.0);
+                match &icons[k] {
+                    Some(b) => s.image(b, ir, 0.0),
+                    None => letter_icon(ir, &a.name, 13.0),
+                }
+                s.text(&a.name, Rect::new(r.x + 72.0, r.y, r.w - 80.0, r.h), 13.0, 500, white, Align::Left);
+                hits.push((r, Hit::Item(i)));
+            }
+            // Kaydırma çubuğu
+            let n = shown.len().max(1);
+            if n > rows {
+                let track = Rect::new(W - 34.0, top + 34.0, 4.0, rows as f32 * ROW_H);
+                s.fill_round(track, 2.0, white.alpha(0.06));
+                let th = (track.h * rows as f32 / n as f32).max(24.0);
+                let ty = track.y + (track.h - th) * self.scroll as f32 / (n - rows) as f32;
+                s.fill_round(Rect::new(track.x, ty, 4.0, th), 2.0, white.alpha(0.3));
+            }
         } else {
-            s.text(tr("En iyi eşleşmeler"), Rect::new(30.0, top, 300.0, 20.0), 12.5, 700, white, Align::Left);
-            let rh = 40.0;
+            head(tr("En iyi eşleşmeler"), None, &mut hits);
+            let rh = 42.0;
             let n = shown.len();
             for i in 0..=n {
-                let r = Rect::new(24.0, top + 28.0 + i as f32 * (rh + 2.0), W - 48.0, rh);
+                let r = Rect::new(28.0, top + 32.0 + i as f32 * (rh + 2.0), W - 56.0, rh);
                 let hov = self.hover == Some(Hit::Item(i));
                 if self.sel == i {
                     s.fill_round(r, 10.0, accent.alpha(0.22));
@@ -315,40 +395,61 @@ impl Launcher {
                     s.fill_round(r, 10.0, white.alpha(0.07));
                 }
                 if i < n {
-                    let ir = Rect::new(r.x + 10.0, r.y + 6.0, 28.0, 28.0);
+                    let ir = Rect::new(r.x + 10.0, r.y + 6.0, 30.0, 30.0);
                     match &icons[i] {
                         Some(b) => s.image(b, ir, 0.0),
-                        None => s.fill_round(ir, 7.0, accent.alpha(0.3)),
+                        None => letter_icon(ir, &shown[i].name, 13.0),
                     }
-                    s.text(&shown[i].name, Rect::new(r.x + 50.0, r.y, r.w - 60.0, rh), 13.0, if self.sel == i { 600 } else { 500 }, white, Align::Left);
+                    s.text(&shown[i].name, Rect::new(r.x + 52.0, r.y, r.w - 140.0, rh), 13.0, if self.sel == i { 600 } else { 500 }, white, Align::Left);
+                    if i == 0 {
+                        s.text(tr("Uygulama"), Rect::new(r.x + r.w - 96.0, r.y, 84.0, rh), 11.5, 500, dim, Align::Right);
+                    }
                 } else {
-                    s.glyph('\u{E721}', Rect::new(r.x + 10.0, r.y, 28.0, rh), 13.0, dim);
+                    s.glyph('\u{E721}', Rect::new(r.x + 10.0, r.y, 30.0, rh), 13.0, dim);
                     let label = if i18n::en() { format!("Search files for \"{}\"", self.query.trim()) } else { format!("Dosyalarda ara: \"{}\"", self.query.trim()) };
-                    s.text(&label, Rect::new(r.x + 50.0, r.y, r.w - 60.0, rh), 12.5, 500, dim, Align::Left);
+                    s.text(&label, Rect::new(r.x + 52.0, r.y, r.w - 60.0, rh), 12.5, 500, dim, Align::Left);
                 }
                 hits.push((r, Hit::Item(i)));
             }
         }
 
-        let fy = H - 56.0;
-        s.fill_round(Rect::new(0.0, fy, W, 56.0), 0.0, white.alpha(0.035));
-        s.fill_round(Rect::new(0.0, fy, W, 1.0), 0.0, white.alpha(0.06));
+        // Alt şerit: kullanıcı, Dosya Gezgini, Ayarlar, Güç
+        let fy = H - FOOT;
+        s.fill_round(Rect::new(0.0, fy, W, FOOT), 0.0, white.alpha(0.04));
+        s.fill_round(Rect::new(0.0, fy, W, 1.0), 0.0, white.alpha(0.07));
         let user = std::env::var("USERNAME").unwrap_or_default();
-        s.fill_circle(42.0, fy + 28.0, 15.0, accent.alpha(0.3));
-        s.text(&user.chars().next().unwrap_or('?').to_uppercase().collect::<String>(), Rect::new(27.0, fy + 13.0, 30.0, 30.0), 13.0, 700, white, Align::Center);
-        s.text(&user, Rect::new(64.0, fy, 200.0, 56.0), 12.5, 600, white, Align::Left);
-        for (i, (g, hit)) in [('\u{E7E8}', Hit::Power), ('\u{E713}', Hit::Settings)].iter().enumerate() {
-            let r = Rect::new(W - 24.0 - 38.0 * (i as f32 + 1.0), fy + 9.0, 36.0, 38.0);
+        s.fill_round_grad(Rect::new(30.0, fy + 14.0, 32.0, 32.0), 16.0, &[accent, accent.alpha(0.45)], true);
+        s.text(&user.chars().next().unwrap_or('?').to_uppercase().collect::<String>(), Rect::new(30.0, fy + 14.0, 32.0, 32.0), 13.5, 700, p.on_accent, Align::Center);
+        s.text(&user, Rect::new(72.0, fy, 220.0, FOOT), 13.0, 600, white, Align::Left);
+        let buttons = [('\u{E7E8}', Hit::Power, tr("Güç")), ('\u{E713}', Hit::Settings, tr("Ayarlar")), ('\u{EC50}', Hit::Explorer, tr("Dosya Gezgini"))];
+        for (i, (g, hit, _)) in buttons.iter().enumerate() {
+            let r = Rect::new(W - 28.0 - 42.0 * (i as f32 + 1.0), fy + 10.0, 40.0, 40.0);
             if self.hover == Some(*hit) {
-                s.fill_round(r, 8.0, white.alpha(0.08));
+                s.fill_round(r, 10.0, white.alpha(0.1));
             }
-            s.glyph(*g, r, 14.0, white);
+            s.glyph(*g, r, 15.0, white);
             hits.push((r, *hit));
+        }
+        if let Some((_, _, label)) = buttons.iter().find(|(_, h, _)| self.hover == Some(*h)) {
+            let lw = s.measure(label, 11.5, 500) + 16.0;
+            s.text(label, Rect::new(W - 28.0 - 42.0 * 3.0 - lw - 4.0, fy, lw, FOOT), 11.5, 500, dim, Align::Right);
         }
         s.end();
         self.hits = hits;
         unsafe {
             let _ = InvalidateRect(self.hwnd, None, false);
+        }
+    }
+
+    /// Seçili satır görünür kalsın
+    fn follow(&mut self) {
+        if self.all && self.query.trim().is_empty() {
+            let rows = Self::visible_rows();
+            if self.sel < self.scroll {
+                self.scroll = self.sel;
+            } else if self.sel >= self.scroll + rows {
+                self.scroll = self.sel + 1 - rows;
+            }
         }
     }
 
@@ -401,8 +502,12 @@ impl Launcher {
             WM_ACTIVATE if (wp.0 & 0xFFFF) as u32 == WA_INACTIVE => return Some(Some(LauncherOut::Close)),
             WM_KEYDOWN => {
                 let n = self.count();
-                let grid = self.query.trim().is_empty();
+                let grid = self.query.trim().is_empty() && !self.all;
                 match VIRTUAL_KEY(wp.0 as u16) {
+                    VK_ESCAPE if self.all && self.query.is_empty() => {
+                        self.all = false;
+                        self.filter();
+                    }
                     VK_ESCAPE => return Some(Some(LauncherOut::Close)),
                     VK_RETURN => {
                         if self.launch(self.sel) {
@@ -413,8 +518,11 @@ impl Launcher {
                     VK_UP => self.sel = self.sel.saturating_sub(if grid { COLS } else { 1 }),
                     VK_RIGHT if grid && n > 0 => self.sel = (self.sel + 1).min(n - 1),
                     VK_LEFT if grid => self.sel = self.sel.saturating_sub(1),
+                    VK_NEXT if n > 0 => self.sel = (self.sel + Self::visible_rows()).min(n - 1),
+                    VK_PRIOR => self.sel = self.sel.saturating_sub(Self::visible_rows()),
                     _ => return Some(None),
                 }
+                self.follow();
                 self.draw(ctx);
             }
             WM_CHAR => {
@@ -444,6 +552,13 @@ impl Launcher {
                     self.draw(ctx);
                 }
             }
+            WM_MOUSEWHEEL if self.all && self.query.trim().is_empty() => {
+                let delta = (wp.0 >> 16) as u16 as i16;
+                let max = self.shown.len().saturating_sub(Self::visible_rows());
+                self.scroll = if delta > 0 { self.scroll.saturating_sub(3) } else { (self.scroll + 3).min(max) };
+                self.hover = self.hit(lp_client(self.hwnd));
+                self.draw(ctx);
+            }
             WM_MOUSELEAVE_ => {
                 self.tracking = false;
                 if self.hover.take().is_some() {
@@ -456,10 +571,28 @@ impl Launcher {
                         return Some(Some(LauncherOut::Close));
                     }
                 }
+                Some(Hit::All) => {
+                    self.all = !self.all;
+                    self.filter();
+                    self.draw(ctx);
+                }
+                Some(Hit::Explorer) => {
+                    unsafe {
+                        ShellExecuteW(None, w!("open"), w!("explorer.exe"), None, None, SW_SHOWNORMAL);
+                    }
+                    return Some(Some(LauncherOut::Close));
+                }
                 Some(Hit::Power) => return Some(Some(LauncherOut::Power)),
                 Some(Hit::Settings) => return Some(Some(LauncherOut::Settings)),
                 _ => {}
             },
+            WM_RBUTTONUP => {
+                if let Some(Hit::Item(i)) = self.hit(lp) {
+                    if let Some(a) = self.shown.get(i) {
+                        return Some(Some(LauncherOut::Favorite(format!("shell:AppsFolder\\{}", a.id), a.name.clone())));
+                    }
+                }
+            }
             _ => return None,
         }
         Some(None)
@@ -476,4 +609,14 @@ impl Drop for Launcher {
             let _ = DestroyWindow(self.hwnd);
         }
     }
+}
+
+/// İmlecin pencere içindeki konumu (tekerlek mesajı ekran koordinatı taşır)
+fn lp_client(h: HWND) -> LPARAM {
+    let mut c = POINT::default();
+    unsafe {
+        let _ = GetCursorPos(&mut c);
+        let _ = ScreenToClient(h, &mut c);
+    }
+    LPARAM(((c.y as u16 as isize) << 16) | c.x as u16 as isize)
 }

@@ -163,7 +163,9 @@ fn with_ours(v: &serde_json::Value, exe: &str) -> serde_json::Value {
     for ev in HOOK_EVENTS {
         let list = hooks.entry(ev).or_insert_with(|| serde_json::json!([]));
         if let Some(a) = list.as_array_mut() {
-            a.push(serde_json::json!({ "hooks": [{ "type": "command", "command": cmd, "timeout": 10 }] }));
+            // Onay isteğinde hook kullanıcının yanıtını bekler (en çok approval_wait, üst sınır 590 sn)
+            let timeout = if ev == "PermissionRequest" { 600 } else { 10 };
+            a.push(serde_json::json!({ "hooks": [{ "type": "command", "command": cmd, "timeout": timeout }] }));
         }
     }
     v

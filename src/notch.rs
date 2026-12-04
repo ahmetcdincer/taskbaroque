@@ -20,7 +20,7 @@ use crate::bar;
 use crate::gfx::{Align, Color, Rect, Surface};
 use crate::media::MediaCmd;
 use crate::monitors::Monitor;
-use crate::notify::AgentEvent;
+use crate::notify::{self, AgentEvent, Ask};
 use crate::sysinfo::fmt_speed;
 use crate::system::{self, Audio};
 use crate::i18n::{self, tr};
@@ -34,6 +34,8 @@ const W: f32 = 520.0;
 const H: f32 = 236.0;
 const OPEN: (f32, f32) = (500.0, 218.0);
 const ALERT: (f32, f32) = (390.0, 60.0);
+/// Onay kartı
+const ASK: (f32, f32) = (440.0, 136.0);
 const ALERT_SECS: f32 = 9.0;
 const BARS: usize = 5;
 const TABS_Y: f32 = 12.0;
@@ -160,19 +162,25 @@ enum Tab {
     History,
 }
 
-const TABS: [(Tab, char, &str); 11] = [
-    (Tab::Media, '\u{E8D6}', "Medya"),
-    (Tab::Mixer, '\u{E995}', "Ses"),
-    (Tab::Agenda, '\u{E787}', "Ajanda"),
-    (Tab::Agents, '\u{E99A}', "Agent"),
-    (Tab::Github, '\u{E943}', "GitHub"),
-    (Tab::Timer, '\u{E916}', "Süre"),
-    (Tab::Clip, '\u{E77F}', "Pano"),
-    (Tab::Shelf, '\u{E7B8}', "Raf"),
-    (Tab::Quick, '\u{E945}', "Hızlı"),
-    (Tab::Screen, '\u{E823}', "Ekran süresi"),
-    (Tab::History, '\u{E81C}', "Geçmiş"),
+/// Sekme, simge, ad ve ayar anahtarı (`[notch] tabs`)
+const TABS: [(Tab, char, &str, &str); 11] = [
+    (Tab::Media, '\u{E8D6}', "Medya", "media"),
+    (Tab::Mixer, '\u{E995}', "Ses", "mixer"),
+    (Tab::Agenda, '\u{E787}', "Ajanda", "agenda"),
+    (Tab::Agents, '\u{E99A}', "Agent", "agents"),
+    (Tab::Github, '\u{E943}', "GitHub", "github"),
+    (Tab::Timer, '\u{E916}', "Süre", "timer"),
+    (Tab::Clip, '\u{E77F}', "Pano", "clipboard"),
+    (Tab::Shelf, '\u{E7B8}', "Raf", "shelf"),
+    (Tab::Quick, '\u{E945}', "Hızlı", "quick"),
+    (Tab::Screen, '\u{E823}', "Ekran süresi", "screentime"),
+    (Tab::History, '\u{E81C}', "Geçmiş", "history"),
 ];
+
+/// Ayarlar için: anahtar ve ad
+pub fn tab_choices() -> impl Iterator<Item = (&'static str, &'static str)> {
+    TABS.iter().map(|(_, _, label, key)| (*key, *label))
+}
 
 #[derive(Clone, Copy, PartialEq, Debug)]
 enum Quick {
@@ -206,6 +214,10 @@ enum Btn {
     ShelfRemove(usize),
     ShelfClear,
     Quick(Quick),
+    /// Sekme çubuğunun yanındaki ekran görüntüsü düğmesi
+    Shot,
+    /// Onay kartı: 1 izin ver, 2 reddet, 0 terminalde yanıtla
+    Ask(usize),
     Pr(usize),
     Hist(usize),
     HistClear,
@@ -268,6 +280,12 @@ pub struct Notch {
     target: f32,
     hover: bool,
     hover_for: f32,
+    /// Gösterilen sekmeler, sırayla
+    tabs: Vec<Tab>,
+    /// Ekran görüntüsü alınırken çentik bu kadar saniye kapalı kalır
+    hold: f32,
+    /// Yanıt bekleyen agent onayları (geliş sırasıyla) ve geliş anı
+    asks: Vec<(Ask, Instant)>,
     away_for: f32,
     tracking: bool,
     btn_hover: Option<Btn>,
@@ -317,7 +335,12 @@ pub struct Notch {
 }
 
 impl Notch {
-    pub fn new(ctx: &Ctx, mon: Monitor, mode: &str, edge: &str, offset: f32, locked: bool) -> Result<Notch> {
+    pub fn new(ctx: &Ctx, mon: Monitor, mode: &str, edge: &str, offset: f32, locked: bool, tabs: &[String]) -> Result<Notch> {
+        // Hiç sekme seçilmemişse hepsi gösterilir
+        let mut shown: Vec<Tab> = TABS.iter().filter(|t| tabs.iter().any(|k| k == t.3)).map(|t| t.0).collect();
+        if shown.is_empty() {
+            shown = TABS.iter().map(|t| t.0).collect();
+        }
         let hwnd = create_layered(WS_EX_TOPMOST | WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE)?;
         let edge = Edge::parse(edge);
         let (sw, sh) = dims(edge);
@@ -364,7 +387,10 @@ impl Notch {
             covered: false,
             shape: Rect::default(),
             visible: false,
-            tab: Tab::Media,
+            tab: shown[0],
+            tabs: shown,
+            hold: 0.0,
+            asks: Vec::new(),
             agents: Vec::new(),
             countdown: Countdown::default(),
             timer_done: false,
@@ -535,6 +561,9 @@ impl Notch {
             self.agents.retain(|a| a.pid == 0 || alive(a.pid));
             changed |= self.agents.len() != before;
         }
+        let before = self.asks.len();
+        self.asks.retain(|(a, _)| unsafe { IsWindow(util::hwnd(a.reply)).as_bool() });
+        changed |= self.asks.len() != before;
         let covered = self.top_covered();
         if covered != self.covered {
             self.covered = covered;
@@ -612,6 +641,7 @@ impl Notch {
             "off" => false,
             _ => true,
         } || self.alert.is_some()
+            || !self.asks.is_empty()
             || self.al > 0.01)
             && !self.fullscreen();
         if want != self.visible {
@@ -639,7 +669,9 @@ impl Notch {
             self.slim = slim_t;
         }
         let delay = if self.covered && self.mode != "hover" { 0.45 } else { 0.12 };
-        if self.dragging() {
+        self.hold = (self.hold - dt).max(0.0);
+        // Onay kartı açıkken çentik genişlemez: düğmeler yerinde kalsın
+        if self.dragging() || self.hold > 0.0 || !self.asks.is_empty() {
             self.target = 0.0;
         } else if self.hover && self.hover_for >= delay {
             self.target = 1.0;
@@ -648,7 +680,7 @@ impl Notch {
         }
         spring(&mut self.open, &mut self.vel, self.target, dt);
         let target = self.target;
-        let al_target = if self.alert.is_some() { 1.0 } else { 0.0 };
+        let al_target = if self.alert.is_some() || !self.asks.is_empty() { 1.0 } else { 0.0 };
         spring(&mut self.al, &mut self.al_vel, al_target, dt);
 
         let playing = ctx.media.playing;
@@ -681,6 +713,7 @@ impl Notch {
             || (!self.hover && target == 1.0);
         let busy_agent = self.agents.iter().any(|a| a.state != "done");
         let fast = self.alert.is_some()
+            || !self.asks.is_empty()
             || self.osd > 0.0
             || self.clip_flash.is_some()
             || busy_agent
@@ -737,7 +770,35 @@ impl Notch {
         self.request_frame();
     }
 
+    /// Agent onay istiyor: kart açılır.
+    pub fn ask(&mut self, a: Ask) {
+        self.asks.retain(|(o, _)| o.reply != a.reply);
+        self.asks.push((a, Instant::now()));
+        self.request_frame();
+    }
+
+    /// Kartın yanıtını hook'a iletir; terminalde yanıtlanacaksa terminali öne getirir.
+    fn answer(&mut self, decision: usize) {
+        if self.asks.is_empty() {
+            return;
+        }
+        let (a, _) = self.asks.remove(0);
+        notify::answer(a.reply, decision);
+        if decision == 0 && a.target != 0 {
+            bar::bring(util::hwnd(a.target));
+        }
+        self.request_frame();
+    }
+
     pub fn agent_event(&mut self, ev: AgentEvent) {
+        // Oturum ilerlediyse (soru terminalde yanıtlandı) bekleyen kart kapanır
+        if ev.state != "waiting" {
+            let gone: Vec<isize> = self.asks.iter().filter(|(a, _)| a.session == ev.session).map(|(a, _)| a.reply).collect();
+            for r in gone {
+                notify::answer(r, 0);
+            }
+            self.asks.retain(|(a, _)| a.session != ev.session);
+        }
         if ev.state == "end" {
             self.agents.retain(|a| a.id != ev.session);
         } else {
@@ -803,7 +864,8 @@ impl Notch {
         let e = self.open.max(0.0);
         let (cw, ch) = self.closed();
         let a = self.al.max(0.0);
-        let (cw, ch) = (cw + (ALERT.0 - cw) * a, ch + (ALERT.1 - ch) * a);
+        let card = if self.asks.is_empty() { ALERT } else { ASK };
+        let (cw, ch) = (cw + (card.0 - cw) * a, ch + (card.1 - ch) * a);
         let (w, h) = (cw + (OPEN.0 - cw) * e, ch + (OPEN.1 - ch) * e);
         let (x0, y0) = self.anchor(w, h);
         let r = (w.min(h) / 2.0).min(14.0 + 8.0 * e.min(1.0));
@@ -832,7 +894,9 @@ impl Notch {
 
         let ca = (1.0 - e * 3.0).clamp(0.0, 1.0) * (1.0 - a * 2.0).clamp(0.0, 1.0);
         let aa = ((a - 0.5) / 0.5).clamp(0.0, 1.0) * (1.0 - e * 3.0).clamp(0.0, 1.0);
-        if let (true, Some((title, msg))) = (aa > 0.0, &self.alert) {
+        if let (true, Some((ask, since))) = (aa > 0.0, self.asks.first()) {
+            self.draw_ask(s, ask, *since, Rect::new(x0, y0, w, h), aa, &mut buttons);
+        } else if let (true, Some((title, msg))) = (aa > 0.0, &self.alert) {
             let cy = y0 + h / 2.0;
             let pulse = 1.0 + (self.t * 7.0).sin() * 0.06;
             let ix = x0 + 18.0 + 14.0;
@@ -857,9 +921,17 @@ impl Notch {
         if ea > 0.0 {
             s.push_clip(Rect::new(x0, y0, w, h));
             let slide = (1.0 - ea) * -8.0;
-            let widths: Vec<f32> = TABS.iter().map(|(t, _, l)| if self.tab == *t { 40.0 + s.measure(tr(l), 11.5, 600) } else { 35.0 }).collect();
-            let mut tx = x0 + (w - widths.iter().sum::<f32>()) / 2.0;
-            for (i, (tab, g, label)) in TABS.iter().enumerate() {
+            let tabs: Vec<&(Tab, char, &str, &str)> = TABS.iter().filter(|t| self.tabs.contains(&t.0)).collect();
+            let widths: Vec<f32> = tabs.iter().map(|(t, _, l, _)| if self.tab == *t { 40.0 + s.measure(tr(l), 11.5, 600) } else { 35.0 }).collect();
+            // Sağda ekran görüntüsü düğmesine yer bırakılır
+            let mut tx = x0 + (w - 34.0 - widths.iter().sum::<f32>()) / 2.0;
+            let shot = Rect::new(x0 + w - 16.0 - 30.0, y0 + TABS_Y + slide - 1.0, 30.0, 30.0);
+            if self.btn_hover == Some(Btn::Shot) {
+                s.fill_round(shot, 15.0, white.alpha(0.1 * ea));
+            }
+            s.glyph('\u{E722}', shot, 13.0, white.alpha(ea));
+            buttons.push((shot, Btn::Shot));
+            for (i, (tab, g, label, _)) in tabs.into_iter().enumerate() {
                 let r = Rect::new(tx + 2.0, y0 + TABS_Y + slide, widths[i] - 4.0, 28.0);
                 tx += widths[i];
                 let sel = self.tab == *tab;
@@ -1139,6 +1211,56 @@ impl Notch {
         let cal = Rect::new(left.x + left.w + 16.0, area.y, area.x + area.w - (left.x + left.w + 16.0), area.h);
         draw_calendar(s, cal, t, accent, p.on_accent, ea);
         buttons.push((cal, Btn::Calendar));
+    }
+
+    /// "VS Code · onayını bekliyor · 0:13" kartı: Reddet, Terminalde, İzin ver
+    fn draw_ask(&self, s: &Surface, a: &Ask, since: Instant, r: Rect, aa: f32, buttons: &mut Vec<(Rect, Btn)>) {
+        let white = Color::rgba(255, 255, 255, 255);
+        let dim = Color::rgba(255, 255, 255, 150);
+        let orange = Color::rgba(255, 159, 67, 255);
+        let green = Color::rgba(48, 201, 104, 255);
+        let red = Color::rgba(120, 36, 36, 255);
+        let pad = 18.0;
+        // Simge: agent yüzü ve bekleme noktası
+        let ic = Rect::new(r.x + pad, r.y + 16.0, 46.0, 46.0);
+        s.fill_round(ic, 12.0, Color::rgba(70, 70, 76, 255).alpha(aa));
+        s.fill_circle(ic.x + 17.0, ic.y + 25.0, 4.0, Color::rgba(20, 20, 24, 255).alpha(aa));
+        s.fill_circle(ic.x + 29.0, ic.y + 25.0, 4.0, Color::rgba(20, 20, 24, 255).alpha(aa));
+        s.fill_round(Rect::new(ic.x + 9.0, ic.y + 15.0, 28.0, 20.0), 10.0, white.alpha(0.9 * aa));
+        s.fill_circle(ic.x + 18.0, ic.y + 25.0, 3.2, Color::rgba(20, 20, 24, 255).alpha(aa));
+        s.fill_circle(ic.x + 28.0, ic.y + 25.0, 3.2, Color::rgba(20, 20, 24, 255).alpha(aa));
+        let pulse = 0.6 + 0.4 * (self.t * 4.0).sin().abs();
+        s.fill_circle(ic.x + 8.0, ic.y + 8.0, 5.0, orange.alpha(aa * pulse));
+
+        let tx = ic.x + ic.w + 14.0;
+        let tw = r.x + r.w - pad - tx;
+        let title = if a.project.is_empty() { a.host.clone() } else { format!("{} · {}", a.host, a.project) };
+        s.text(&title, Rect::new(tx, r.y + 14.0, tw, 20.0), 14.0, 700, white.alpha(aa), Align::Left);
+        let secs = since.elapsed().as_secs();
+        let wait = tr("onayını bekliyor");
+        let ww = s.measure(wait, 12.0, 600);
+        s.text(wait, Rect::new(tx, r.y + 35.0, ww + 2.0, 18.0), 12.0, 600, orange.alpha(aa), Align::Left);
+        s.text(&format!("· {}:{:02}", secs / 60, secs % 60), Rect::new(tx + ww + 6.0, r.y + 35.0, 60.0, 18.0), 12.0, 400, dim.alpha(aa), Align::Left);
+        let more = if self.asks.len() > 1 { format!("  (+{})", self.asks.len() - 1) } else { String::new() };
+        let line = if a.detail.is_empty() { format!("{}{more}", a.tool) } else { format!("{}{more}", a.detail) };
+        s.text(&line, Rect::new(tx, r.y + 54.0, tw, 18.0), 11.5, 400, dim.alpha(aa), Align::Left);
+
+        let by = r.y + r.h - 16.0 - 34.0;
+        let tw2 = 92.0;
+        let bw = (r.w - 2.0 * pad - tw2 - 16.0) / 2.0;
+        let deny = Rect::new(r.x + pad, by, bw, 34.0);
+        let term = Rect::new(deny.x + bw + 8.0, by, tw2, 34.0);
+        let allow = Rect::new(term.x + tw2 + 8.0, by, bw, 34.0);
+        let hov = |d: usize| self.btn_hover == Some(Btn::Ask(d));
+        s.fill_round(deny, 17.0, if hov(2) { Color::rgba(150, 44, 44, 255) } else { red }.alpha(aa));
+        s.text(&format!("✕  {}", tr("Reddet")), deny, 13.0, 600, white.alpha(aa), Align::Center);
+        s.fill_round(term, 17.0, white.alpha(if hov(0) { 0.16 } else { 0.08 } * aa));
+        s.text(tr("Terminalde"), term, 11.5, 600, white.alpha(aa), Align::Center);
+        s.fill_round(allow, 17.0, if hov(1) { Color::rgba(62, 222, 120, 255) } else { green }.alpha(aa));
+        s.text(&format!("✓  {}", tr("İzin ver")), allow, 13.0, 700, Color::rgba(255, 255, 255, 255).alpha(aa), Align::Center);
+        buttons.push((deny, Btn::Ask(2)));
+        buttons.push((term, Btn::Ask(0)));
+        buttons.push((allow, Btn::Ask(1)));
     }
 
     fn draw_agents(&self, s: &Surface, area: Rect, ea: f32, accent: Color, buttons: &mut Vec<(Rect, Btn)>) {
@@ -1523,12 +1645,14 @@ impl Notch {
                 Quick::Mic => self.audio.toggle_mic(),
                 Quick::Bluetooth => system::toggle_radio(true),
                 Quick::Wifi => system::toggle_radio(false),
-                Quick::Shot => system::screenshot(),
+                Quick::Shot => self.screenshot(),
                 Quick::Lock => system::lock(),
                 Quick::Focus => return Some(Action::Focus(None)),
                 Quick::Picker => return Some(Action::PickColor),
                 Quick::Desktop => system::new_desktop(),
             },
+            Btn::Shot => self.screenshot(),
+            Btn::Ask(d) => self.answer(d),
             Btn::MixSlider(_) => {}
             Btn::MixMute(i) => {
                 if let Some(a) = self.mixer.get_mut(i) {
@@ -1538,6 +1662,14 @@ impl Notch {
             }
         }
         None
+    }
+
+    /// Çentik kapanınca ekran alıntısını başlatır; çentik görüntüye girmesin.
+    fn screenshot(&mut self) {
+        self.hold = 1.2;
+        self.target = 0.0;
+        self.request_frame();
+        system::screenshot_after(350);
     }
 
     fn add_files(&mut self, paths: Vec<String>) {
@@ -1556,7 +1688,9 @@ impl Notch {
             });
             self.shelf.push(ShelfItem { path, name, icon });
         }
-        self.tab = Tab::Shelf;
+        if self.tabs.contains(&Tab::Shelf) {
+            self.tab = Tab::Shelf;
+        }
         self.alert(tr("Raf"), &if i18n::en() { format!("{n} file(s) added to the shelf") } else { format!("{n} dosya rafa eklendi") }, 0);
     }
 

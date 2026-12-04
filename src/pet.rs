@@ -91,7 +91,7 @@ impl Pet {
             "firefly" => Kind::Firefly,
             "fox" => Kind::Fox,
             "hedgehog" => Kind::Hedgehog,
-            "puppy" | "cat_orange" | "cat_black" | "cat_grey" | "wolfdog" => Kind::Puppy,
+            "puppy" | "cat_orange" | "cat_black" | "cat_grey" | "wolfdog" | "duck" | "parrot" => Kind::Puppy,
             _ => Kind::Chameleon,
         };
         let size = cfg.size.clamp(0.5, 2.0);

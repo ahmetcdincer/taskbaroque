@@ -13,6 +13,31 @@ use windows::Win32::UI::WindowsAndMessaging::*;
 
 pub const COPYDATA_NOTIFY: usize = 0x5754_4E31;
 pub const COPYDATA_AGENT: usize = 0x5754_4E32;
+pub const COPYDATA_ASK: usize = 0x5754_4E33;
+/// Onay kartından hook'a yanıt: wParam 1 izin ver, 2 reddet, 0 terminalde yanıtla
+pub const WM_ASK_REPLY: u32 = WM_APP + 60;
+
+/// Agent'ın onay isteği. Hook yanıt gelene kadar bekler; `reply` hook'un mesaj penceresidir.
+#[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
+pub struct Ask {
+    pub reply: isize,
+    pub session: String,
+    pub project: String,
+    /// Agent'ın çalıştığı uygulama: "Warp", "VS Code", "Terminal"…
+    pub host: String,
+    /// Kısa özet: "Komut: git push"
+    pub tool: String,
+    /// Komutun ya da dosyanın tamamı (kısaltılmış)
+    pub detail: String,
+    pub target: isize,
+}
+
+/// Yanıtı hook'a iletir (hook artık beklemiyorsa bir şey olmaz)
+pub fn answer(reply: isize, decision: usize) {
+    unsafe {
+        let _ = PostMessageW(crate::util::hwnd(reply), WM_ASK_REPLY, WPARAM(decision), LPARAM(0));
+    }
+}
 
 #[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
 pub struct AgentEvent {
@@ -186,6 +211,93 @@ pub fn run_hook() {
             send_raw(COPYDATA_NOTIFY, &data, 1500);
         }
     }
+    if event == "PermissionRequest" {
+        let cfg = crate::config::load().unwrap_or_default();
+        if cfg.notch.approvals && cfg.notch.mode != "off" {
+            let v: serde_json::Value = serde_json::from_str(s).unwrap_or_default();
+            if let Some(out) = ask_and_wait(&v, target, &chain, cfg.notch.approval_wait.clamp(10, 590)) {
+                print!("{out}");
+            }
+        }
+    }
+}
+
+/// Agent'ın hangi uygulamada çalıştığı (üst süreçlerden)
+fn host_name(chain: &[(u32, String)]) -> String {
+    for (_, name) in chain {
+        let n = match name.as_str() {
+            "warp.exe" => "Warp",
+            "code.exe" => "VS Code",
+            "code - insiders.exe" => "VS Code Insiders",
+            "cursor.exe" => "Cursor",
+            "windowsterminal.exe" => "Terminal",
+            "wezterm-gui.exe" => "WezTerm",
+            "alacritty.exe" => "Alacritty",
+            "idea64.exe" | "rider64.exe" | "pycharm64.exe" | "webstorm64.exe" => "JetBrains",
+            _ => continue,
+        };
+        return n.to_string();
+    }
+    "Claude Code".to_string()
+}
+
+/// Onay isteğini Taskbaroque'a gönderir ve kullanıcının yanıtını bekler. Claude Code'a verilecek
+/// kararı (JSON) döndürür; "terminalde yanıtla", zaman aşımı ya da Taskbaroque kapalıysa None:
+/// o zaman terminaldeki olağan soru çıkar.
+fn ask_and_wait(v: &serde_json::Value, target: isize, chain: &[(u32, String)], wait_secs: u64) -> Option<String> {
+    use windows::Win32::System::LibraryLoader::GetModuleHandleW;
+    unsafe extern "system" fn proc_(h: HWND, m: u32, w: WPARAM, l: LPARAM) -> LRESULT {
+        DefWindowProcW(h, m, w, l)
+    }
+    let tool_name = v["tool_name"].as_str().unwrap_or("");
+    let input = &v["tool_input"];
+    let detail = match tool_name {
+        "Bash" | "PowerShell" => input["command"].as_str().unwrap_or("").to_string(),
+        _ => ["file_path", "url", "pattern", "description", "prompt"].iter().find_map(|k| input[*k].as_str()).unwrap_or("").to_string(),
+    };
+    unsafe {
+        let inst = GetModuleHandleW(None).ok()?;
+        let class = w!("TaskbaroqueAsk");
+        let wc = WNDCLASSW { lpfnWndProc: Some(proc_), hInstance: inst.into(), lpszClassName: class, ..Default::default() };
+        RegisterClassW(&wc);
+        let hwnd = CreateWindowExW(WINDOW_EX_STYLE(0), class, w!(""), WINDOW_STYLE(0), 0, 0, 0, 0, HWND_MESSAGE, None, inst, None).ok()?;
+        let ask = Ask {
+            reply: hwnd.0 as isize,
+            session: v["session_id"].as_str().unwrap_or("").to_string(),
+            project: project_of(v),
+            host: host_name(chain),
+            tool: tool_summary(v),
+            detail: short(&detail, 300),
+            target,
+        };
+        let sent = serde_json::to_vec(&ask).ok().is_some_and(|d| send_raw(COPYDATA_ASK, &d, 1500));
+        let mut decision = 0usize;
+        if sent {
+            SetTimer(hwnd, 1, (wait_secs * 1000) as u32, None);
+            let mut msg = MSG::default();
+            while GetMessageW(&mut msg, None, 0, 0).as_bool() {
+                if msg.message == WM_ASK_REPLY {
+                    decision = msg.wParam.0;
+                    break;
+                }
+                if msg.message == WM_TIMER {
+                    break;
+                }
+                DispatchMessageW(&msg);
+            }
+        }
+        let _ = DestroyWindow(hwnd);
+        decision_json(decision)
+    }
+}
+
+fn decision_json(decision: usize) -> Option<String> {
+    let d = match decision {
+        1 => serde_json::json!({ "behavior": "allow" }),
+        2 => serde_json::json!({ "behavior": "deny", "message": "The user denied this from the Taskbaroque notch." }),
+        _ => return None,
+    };
+    Some(serde_json::json!({ "hookSpecificOutput": { "hookEventName": "PermissionRequest", "decision": d } }).to_string())
 }
 
 pub fn send(n: &Notice) -> bool {
@@ -203,7 +315,8 @@ fn send_raw(kind: usize, data: &[u8], timeout_ms: u32) -> bool {
         let cds = COPYDATASTRUCT { dwData: kind, cbData: data.len() as u32, lpData: data.as_ptr() as _ };
         let mut res = 0usize;
         let ok = SendMessageTimeoutW(host, WM_COPYDATA, WPARAM(0), LPARAM(&cds as *const _ as isize), SMTO_ABORTIFHUNG, timeout_ms, Some(&mut res));
-        ok.0 != 0
+        // Uygulama mesajı tanıyıp işlediyse 1 döner (eski sürümler onay isteğini tanımaz)
+        ok.0 != 0 && res != 0
     }
 }
 
@@ -282,6 +395,7 @@ fn main_window(pid: u32) -> isize {
 pub enum Incoming {
     Notice(Notice),
     Agent(AgentEvent),
+    Ask(Ask),
 }
 
 pub fn parse(lp: LPARAM) -> Option<Incoming> {
@@ -297,6 +411,7 @@ pub fn parse(lp: LPARAM) -> Option<Incoming> {
         match cds.dwData {
             COPYDATA_NOTIFY => serde_json::from_slice(bytes).ok().map(Incoming::Notice),
             COPYDATA_AGENT => serde_json::from_slice(bytes).ok().map(Incoming::Agent),
+            COPYDATA_ASK => serde_json::from_slice(bytes).ok().map(Incoming::Ask),
             _ => None,
         }
     }
@@ -330,6 +445,18 @@ mod tests {
         assert_eq!((e.state.as_str(), e.detail.as_str()), ("waiting", "Onay · Komut: git push"));
         assert_eq!(agent_from_hook(r#"{"hook_event_name":"PostToolUse","session_id":"s1"}"#).unwrap().state, "working");
         assert!(agent_from_hook(r#"{"hook_event_name":"Notification","session_id":"s1","notification_type":"idle_prompt"}"#).is_none());
+    }
+
+    #[test]
+    fn decisions() {
+        let allow: serde_json::Value = serde_json::from_str(&decision_json(1).unwrap()).unwrap();
+        assert_eq!(allow["hookSpecificOutput"]["hookEventName"], "PermissionRequest");
+        assert_eq!(allow["hookSpecificOutput"]["decision"]["behavior"], "allow");
+        let deny: serde_json::Value = serde_json::from_str(&decision_json(2).unwrap()).unwrap();
+        assert_eq!(deny["hookSpecificOutput"]["decision"]["behavior"], "deny");
+        assert!(decision_json(0).is_none());
+        assert_eq!(host_name(&[(1, "claude.exe".into()), (2, "warp.exe".into())]), "Warp");
+        assert_eq!(host_name(&[(1, "node.exe".into()), (2, "code.exe".into())]), "VS Code");
     }
 
     #[test]

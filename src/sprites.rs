@@ -35,6 +35,8 @@ fn pet_pixel(kind: &str) -> Option<(&'static [u8], &'static str)> {
         "cat_black" => (include_bytes!("../assets/pets/pixel/cat_black.png"), include_str!("../assets/pets/pixel/cat_black.json")),
         "cat_grey" => (include_bytes!("../assets/pets/pixel/cat_grey.png"), include_str!("../assets/pets/pixel/cat_grey.json")),
         "wolfdog" => (include_bytes!("../assets/pets/pixel/wolfdog.png"), include_str!("../assets/pets/pixel/wolfdog.json")),
+        "duck" => (include_bytes!("../assets/pets/pixel/duck.png"), include_str!("../assets/pets/pixel/duck.json")),
+        "parrot" => (include_bytes!("../assets/pets/pixel/parrot.png"), include_str!("../assets/pets/pixel/parrot.json")),
         _ => return None,
     })
 }

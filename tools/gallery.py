@@ -134,8 +134,14 @@ def halves(img):
     return out
 
 
+ANIMATED = {"galaxy", "developer", "construction"}
+
+
 def scenes():
     names = [p.name for p in sorted((ROOT / "assets" / "scenes").iterdir()) if (p / "scene.json").exists()]
+    # Hareketli manzaraların (dönen gök cisimleri, gelip giden karakterler) GIF'leri uygulamanın
+    # kendi çiziminden alınır; buradaki sade çizim onları doğru gösteremez
+    names = [n for n in names if n not in ANIMATED]
     for name in names:
         for night, suffix in [(False, ""), (True, "-night")]:
             r = render_scene(name, night)
@@ -148,7 +154,7 @@ def scenes():
 
 # ------------------------------------------------------------------ petler
 
-PETS = ["chameleon", "firefly", "fox", "hedgehog", "puppy", "cat_orange", "cat_black", "cat_grey", "wolfdog"]
+PETS = ["chameleon", "firefly", "fox", "hedgehog", "puppy", "cat_orange", "cat_black", "cat_grey", "wolfdog", "duck", "parrot"]
 CELL = 96
 PET_PX = 80
 

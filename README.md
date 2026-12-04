@@ -43,7 +43,8 @@ Kaldırmak için **Ayarlar → Uygulamalar** bölümünden Taskbaroque'u seç. A
 
 ### Görev çubuğu
 
-- **Dört görünüm:** Yuvarlak, Modüler, Dock ve Tam genişlik. Tam genişlikte Başlat düğmesi ortada kalır.
+- **Yedi hazır düzen:** Görev çubuğu (Windows 11), Windows 10, Yüzen, Modüler, Dock, macOS (üstte menü çubuğu ve altta dock) ve Üst panel. Ayarlar → Görünüm'deki galeriden tek tıkla geçilir.
+- **Büyütme.** macOS'teki gibi fare yaklaşınca simge ve komşuları büyür; büyütme oranı ayarlanabilir.
 - **Gruplanan pencereler.** Aynı uygulamanın pencereleri tek simgede toplanır. Üzerine gelince canlı önizlemeler açılır; buradan istediğin pencereye geçebilir ya da pencereyi kapatabilirsin.
 - **Sürükle ve bırak.** Bir dosyayı simgenin üzerinde tuttuğunda uygulama öne gelir. Birden fazla penceresi varsa önizlemeler açılır.
 - **Sabitleme.** Uygulamaları çubuğa sabitleyebilirsin. Windows görev çubuğundaki sabitlemelerin ilk açılışta otomatik olarak alınır.
@@ -52,13 +53,15 @@ Kaldırmak için **Ayarlar → Uygulamalar** bölümünden Taskbaroque'u seç. A
 - **Dikkat isteyen uygulamalar.** Bildirim gönderen bir uygulamanın simgesi turuncu yanar.
 - **Bildirim alanı.** Tepsi simgeleri ve gizli simgeler paneli. Tek ve çift tıklama Windows'taki gibi çalışır.
 - **Sağ blok.** Hava durumu, CPU ve RAM, pil, saat ve sanal masaüstü noktaları.
-- **Kendi başlatıcın.** Başlat düğmesi, Windows menüsü yerine hızlı bir uygulama arayıcısı açabilir. Başlat simgesini kendi görselinle değiştirebilirsin.
+- **Kendi başlatıcın.** Başlat düğmesi, Windows menüsü yerine Taskbaroque başlatıcısını açabilir: arama, uygulamalar, tüm uygulamalar listesi ve güç düğmeleri. Başlat simgesini kendi görselinle değiştirebilirsin.
 - **Klavye kısayolları.** `Win + 1…9` çubuktaki uygulamaları açar, `Alt + Boşluk` başlatıcıyı açar.
 - **Tam ekran algılama.** Oyun veya video tam ekrandayken çubuk o ekranda kendini gizler.
 
 ### Çentik
 
 Ekranın üstünde duran, üzerine gelince açılan bir panel. Müzik çalarken küçük ses çubukları hareket eder. Sesi değiştirdiğinde bir ses göstergesi, mikrofon veya kamera kullanıldığında bir uyarı belirir. Görünürlük seçenekleri: her zaman, medya çalarken, üzerine gelince ya da kapalı.
+
+Çentik üst kenarda yatay, sol ya da sağ kenarda dikey durabilir. Konum kilidini açıp boş bir yerinden tutarak istediğin yere sürükleyebilirsin. Hangi sekmelerin görüneceğini Ayarlar → Çentik → **Sekmeler**'den seçersin.
 
 | | |
 |---|---|
@@ -68,6 +71,10 @@ Ekranın üstünde duran, üzerine gelince açılan bir panel. Müzik çalarken 
 | **Hızlı:** Odak modu, koyu tema, ses, mikrofon, Bluetooth, Wi-Fi, ekran alıntısı, renk seçici, yeni masaüstü ve kilitleme. | **Süre:** Hazır süreler ve Pomodoro zamanlayıcısı. |
 | <img src="docs/images/notch-agent.png" alt="Agent sekmesi"> | <img src="docs/images/notch-history.png" alt="Bildirim geçmişi"> |
 | **Agent:** Claude Code'un o an ne yaptığı, canlı olarak. | **Geçmiş:** Son bildirimler. Tıklayınca ilgili uygulamaya gider. |
+
+**Agent onayları:** Claude Code bir komut ya da dosya değişikliği için izin istediğinde çentik açılır ve ne yapmak istediğini gösterir. Terminale geçmeden **İzin ver** ya da **Reddet** diyebilir, **Terminalde** ile kararı terminale bırakabilirsin.
+
+<img src="docs/images/notch-approval.png" width="500" alt="Çentikte agent onayı">
 
 Diğer sekmeler:
 
@@ -93,23 +100,29 @@ Bluetooth kulaklık ve fare gibi cihazların pil seviyesi de Hızlı sekmesinde 
 - **Fotoğraf çerçevesi:** Seçtiğin klasördeki fotoğrafları sırayla gösterir.
 - **GitHub:** Açık pull request'lerin ve CI durumları (gh CLI ile).
 
+**Çubuğun yanında widget:** Saat, hava durumu, medya, sistem, piyasalar ve GitHub widget'larını çubukla aynı yükseklikte, çubuğun soluna ya da sağına koyabilirsin; manzara yanından devam eder. Ayarlar → Widget'lar → **Çubuğun solu / sağı**. Tam genişlik görünümünde gösterilmez.
+
+**Kenar paneli:** Fareyi ekranın sağ kenarının ortasına götürüp biraz beklersen (ya da Win+Alt+Sağ) yandan bir panel açılır: saat ve hava, hızlı işlemler, Spotify/medya kontrolleri, favoriler, sistem, GitHub PR'ları, son VS Code projeleri ve hızlı not. Favorilere dosya, klasör ya da program sürükleyebilir, + ile ekleyebilir, çubuktaki ya da başlatıcıdaki bir uygulamaya sağ tıklayıp **Kenar paneline ekle** diyebilirsin. Sağ tık › **Gruba taşı** ile favorileri gruplara ayırırsın. GitHub ve VS Code bölümleri başlıklarına tıklayınca küçülüp büyür. VS Code projesine tıklayınca proje açılır; zaten açıksa o pencere öne gelir. Bölümler Ayarlar → Widget'lar → **Bölümler**'den seçilir.
+
+<img src="docs/images/panel.png" width="400" alt="Kenar paneli">
+
 Widget'ları sürükleyerek taşıyabilir, başka bir ekrana götürebilir ve yerlerine kilitleyebilirsin. Konumları otomatik kaydedilir.
 
 ### Evcil hayvan
 
-Çubuğun yanında dolaşan pixel art bir karakter. Yürür, koşar, zıplar, uyur; fareyle tutup taşıyabilir, üzerine gelip sevebilirsin. Ayarlar → Evcil hayvan → **Karakter**'den seç.
+Çubuğun yanında dolaşan pixel art bir karakter. Yürür, koşar, zıplar, uyur; fareyle tutup taşıyabilir, üzerine gelip sevebilirsin. Ayarlar → Manzara ve pet → **Karakter**'den seç.
 
 <img src="docs/images/pets-walk.gif" alt="Petler yürürken">
 
-**Bukalemun, Ateş böceği, Tilki, Kirpi, Köpek, Turuncu kedi, Siyah kedi, Gri kedi** ve **Kurt köpeği**. Her birinin kendine özgü bir hareketi var: tilki atılır, kirpi top olup yuvarlanır, kedi gerinir, kurt köpeği uluyor…
+**Bukalemun, Ateş böceği, Tilki, Kirpi, Köpek, Turuncu kedi, Siyah kedi, Gri kedi, Kurt köpeği, Lastik ördek** ve **Papağan**. Her birinin kendine özgü bir hareketi var: tilki atılır, kirpi top olup yuvarlanır, kedi gerinir, kurt köpeği uluyor…
 
 <img src="docs/images/pets-special.gif" alt="Petlerin özel hareketleri">
 
-İlk beş pet için klasik çizimler de duruyor: Ayarlar → Evcil hayvan → **Pixel art** kapalı.
+İlk beş pet için klasik çizimler de duruyor: Ayarlar → Manzara ve pet → **Pixel art** kapalı.
 
 ### Manzaralar
 
-Çubuğun iki yanı pixel art bir manzara olabilir; pet onun zemininde yürür. Ayarlar → Evcil hayvan → **Arazi türü**'nden seç. Her manzarada önemli yerler (camiler, Dünya, kulübe…) yalnızca **bir kez** görünür ve çubuğun iki yanına paylaştırılır; hiçbir şey tekrar etmez. Gece 20:00–06:00 arası, gece hâli olan manzaralar kendiliğinden değişir.
+Çubuğun iki yanı pixel art bir manzara olabilir; pet onun zemininde yürür. Ayarlar → Manzara ve pet → **Manzara**'dan seç. Her manzarada önemli yerler (camiler, Dünya, kulübe…) yalnızca **bir kez** görünür ve çubuğun iki yanına paylaştırılır; hiçbir şey tekrar etmez. Gece 20:00–06:00 arası, gece hâli olan manzaralar kendiliğinden değişir.
 
 Aşağıdaki görsellerde üst satır çubuğun **solu**, alt satır **sağıdır**.
 
@@ -163,6 +176,22 @@ Aşağıdaki görsellerde üst satır çubuğun **solu**, alt satır **sağıdı
 
 **Yol** — tünelli yol; zaman zaman bir araba geçer, bir tünele girip diğerinden çıkar.
 
+#### Hareketli manzaralar
+
+Bu üç manzara hiç durmaz; her şey yavaş ve sakin hareket eder, ani beliren ya da hızla tekrar eden bir şey yoktur. Karakterleri Ayarlar → Manzara ve pet → **Hareketli karakterler**'den kapatabilirsin.
+
+**Galaksi** — sarmal galaksi, bulutsu ve kara deliğin ışık diski kendi eksenlerinde yavaşça döner; halkalı gezegenin yüzeyi akar. Uzay gemileri hiper uzaydan çıkıp süzülür, sonra yeniden atlar. Arada bir kayan yıldız geçer, uzay balinaları yüzer.
+
+<img src="docs/images/scene-galaxy.gif" alt="Galaksi manzarası">
+
+**Yazılım dünyası** — sunucu odası, ofiste çalışan yazılımcılar, terminalde akan kodlar, yerleşkede kalkışa hazırlanan roket. Robotlar ve böcekler yürür, dronlar uçar.
+
+<img src="docs/images/scene-developer.gif" alt="Yazılım dünyası manzarası">
+
+**İnşaat alanı** — kepçe kazar, vinç yük taşır, silindir ve asfalt makinesi yolu yapar, damperli kamyon boşaltır, beton pompası çalışır. İşçiler kürek sallar, tuğla diker, tahta taşır; kamyonlar ve el arabaları gelip gider.
+
+<img src="docs/images/scene-construction.gif" alt="İnşaat alanı manzarası">
+
 #### Sahneler
 
 Bazı manzaralarda arada bir kısa bir sahne oynar (işlemciyi yormamak için 25–70 saniyede bir):
@@ -175,11 +204,11 @@ Bazı manzaralarda arada bir kısa bir sahne oynar (işlemciyi yormamak için 25
 
   <img src="docs/images/show-football.gif" alt="Futbol karakterleri">
 
-Sahneleri manzaranın altındaki **Uzay savaşı / Futbol maçı** seçeneğinden kapatabilirsin.
+Sahneleri Ayarlar → Manzara ve pet'teki **Uzay savaşı / Futbol maçı** seçeneğinden kapatabilirsin.
 
 ### Temalar
 
-12 hazır tema: Gece mavisi, Aydınlık, Aurora, Buzlu cam, Neon, Orman, Fırçalı metal, Retro piksel, Pastel, Minimal, Gün batımı ve Siyah (AMOLED). İstersen vurgu rengi duvar kağıdından alınır.
+16 hazır tema: Gece mavisi, Aydınlık, Aurora, Buzlu cam, Neon, Orman, Fırçalı metal, Retro piksel, Pastel, Minimal, Gün batımı, Siyah (AMOLED) ve siyahtan geçişli dört koyu tema: Obsidyen, Gece yarısı, Mürdüm ve Kor. Vurgu, çubuk ve yazı rengini kendin seçebilir ya da vurgu rengini duvar kağıdından aldırabilirsin.
 
 ### Bildirimler
 
@@ -219,13 +248,14 @@ taskbaroque.exe --notify "Derleme bitti" --title "Warp" --sound
 
 ## Ayarlar
 
-Ayarlar penceresini açmak için çubuğa sağ tıklayıp **Ayarlar**'ı seç. Her şey buradan değiştirilebilir ve değişiklikler anında uygulanır.
+Ayarlar penceresini açmak için çubuğa sağ tıklayıp **Ayarlar**'ı seç. Her şey buradan değiştirilebilir ve değişiklikler anında uygulanır. Ayarlar konularına göre gruplanmıştır; bir ayara bağlı seçenekler yalnızca o ayar açıkken görünür.
 
 | | |
 |---|---|
 | <img src="docs/images/settings-appearance.png" alt="Görünüm ayarları"> | <img src="docs/images/settings-taskbar.png" alt="Görev çubuğu ayarları"> |
-| <img src="docs/images/settings-notch.png" alt="Çentik ayarları"> | <img src="docs/images/settings-pet.png" alt="Evcil hayvan ayarları"> |
-| <img src="docs/images/settings-widgets.png" alt="Widget ayarları"> | <img src="docs/images/settings-general.png" alt="Genel ayarlar"> |
+| <img src="docs/images/settings-notch.png" alt="Çentik ayarları"> | <img src="docs/images/settings-scenery.png" alt="Manzara ve pet ayarları"> |
+| <img src="docs/images/settings-widgets.png" alt="Widget ayarları"> | <img src="docs/images/settings-notifications.png" alt="Bildirim ayarları"> |
+| <img src="docs/images/settings-general.png" alt="Genel ayarlar"> | |
 
 Gelişmiş ayarlar `%APPDATA%\Taskbaroque\config.toml` dosyasında durur. Dosyayı kaydettiğin anda değişiklikler uygulanır. `[themes.isim]` bölümüyle kendi temanı da tanımlayabilirsin.
 

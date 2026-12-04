@@ -64,6 +64,8 @@ pub struct TrayIcon {
     pub pid: u32,
     pub exe: String,
     pub promoted: bool,
+    /// Tıklama bilgisiyle kaydedildi mi (NIM_ADD ya da NIF_MESSAGE görüldü mü)
+    registered: bool,
 }
 
 struct State {
@@ -252,7 +254,8 @@ pub fn click(id: u64, right: bool, pt: POINT) {
         if right {
             post(WM_RBUTTONDOWN);
             post(WM_RBUTTONUP);
-            if i.version >= 4 {
+            // Sürüm 3 simgeler de bu iki bildirimi bekler (WM_CONTEXTMENU, NIN_SELECT)
+            if i.version >= 3 {
                 post(WM_CONTEXTMENU);
             }
         } else if double {
@@ -261,7 +264,7 @@ pub fn click(id: u64, right: bool, pt: POINT) {
         } else {
             post(WM_LBUTTONDOWN);
             post(WM_LBUTTONUP);
-            if i.version >= 4 {
+            if i.version >= 3 {
                 post(NIN_SELECT);
             }
         }
@@ -283,17 +286,36 @@ fn wstr(s: &[u16]) -> String {
     String::from_utf16_lossy(&s[..n])
 }
 
-fn apply(st: &mut State, d: &TrayData) -> bool {
+#[derive(Clone, Copy, PartialEq, Debug, Default)]
+struct Applied {
+    changed: bool,
+    /// Uygulamaya dönecek yanıt; None: Explorer'ın yanıtı
+    reply: Option<bool>,
+}
+
+/// Simge mesajını işler.
+///
+/// Biz açıldığımızda simgeler Explorer'da zaten kayıtlıdır. Bazı uygulamalar (ör. Windows Güvenliği)
+/// TaskbarCreated gelince yalnızca NIM_MODIFY gönderir; bu mesajda tıklama adresi ve sürüm yoktur.
+/// Explorer buna "başarılı" dediği için uygulama simgeyi yeniden eklemez ve tıklamalar boşa gider.
+/// Eklendiğini görmediğimiz simgenin değişikliğine bu yüzden, yeni açılan bir görev çubuğu gibi
+/// "başarısız" denir; uygulama da simgeyi tüm bilgileriyle yeniden ekler.
+fn apply(st: &mut State, d: &TrayData) -> Applied {
     let n = &d.nid;
+    let hwnd = n.hwnd as usize as isize;
     let guid = if n.flags & NIF_GUID != 0 { n.guid } else { GUID::zeroed() };
     let id = icon_id(n.hwnd, n.uid, &guid);
-    let pos = st.icons.iter().position(|i| i.id == id);
+    // GUID'le eklenen simgeye sonradan yalnızca pencere ve numarayla da başvurulabilir
+    let pos = st
+        .icons
+        .iter()
+        .position(|i| i.id == id)
+        .or_else(|| st.icons.iter().position(|i| guid == GUID::zeroed() && i.hwnd == hwnd && i.uid == n.uid));
     match d.message {
         0 | 1 => {
             let idx = match pos {
                 Some(p) => p,
                 None => {
-                    let hwnd = n.hwnd as usize as isize;
                     let mut pid = 0u32;
                     unsafe {
                         GetWindowThreadProcessId(util::hwnd(hwnd), Some(&mut pid));
@@ -314,11 +336,25 @@ fn apply(st: &mut State, d: &TrayData) -> bool {
                         pid,
                         exe,
                         promoted: false,
+                        registered: false,
                     });
                     st.icons.len() - 1
                 }
             };
             let i = &mut st.icons[idx];
+            if d.message == 0 {
+                if i.hwnd != hwnd {
+                    // Uygulama yeniden başladı: aynı GUID, yeni pencere
+                    i.hwnd = hwnd;
+                    i.version = 0;
+                    unsafe {
+                        GetWindowThreadProcessId(util::hwnd(hwnd), Some(&mut i.pid));
+                    }
+                }
+                i.uid = n.uid;
+            }
+            i.registered |= d.message == 0 || n.flags & NIF_MESSAGE != 0;
+            let reply = Some(i.registered);
             if n.flags & NIF_MESSAGE != 0 {
                 i.callback = n.callback;
             }
@@ -341,7 +377,7 @@ fn apply(st: &mut State, d: &TrayData) -> bool {
             }
             st.gen += 1;
             i.gen = st.gen;
-            true
+            Applied { changed: true, reply }
         }
         2 => match pos {
             Some(p) => {
@@ -352,17 +388,17 @@ fn apply(st: &mut State, d: &TrayData) -> bool {
                     }
                 }
                 st.gen += 1;
-                true
+                Applied { changed: true, reply: None }
             }
-            None => false,
+            None => Applied::default(),
         },
         4 => {
             if let Some(p) = pos {
                 st.icons[p].version = n.version;
             }
-            false
+            Applied { changed: false, reply: pos.map(|_| true) }
         }
-        _ => false,
+        _ => Applied::default(),
     }
 }
 
@@ -409,21 +445,74 @@ unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) 
         return DefWindowProcW(hwnd, msg, wp, lp);
     }
     let cds = &*(lp.0 as *const COPYDATASTRUCT);
+    let mut reply = None;
     if cds.dwData == 1 && !cds.lpData.is_null() && cds.cbData as usize >= 8 {
         let mut d: TrayData = std::mem::zeroed();
         let n = (cds.cbData as usize).min(std::mem::size_of::<TrayData>());
         std::ptr::copy_nonoverlapping(cds.lpData as *const u8, &mut d as *mut TrayData as *mut u8, n);
         if d.signature == SIGNATURE {
-            if let Some(notify) = with(|st| apply(st, &d).then_some(st.notify)) {
-                util::post_data_changed(notify);
+            if let Some((a, notify)) = with(|st| Some((apply(st, &d), st.notify))) {
+                reply = a.reply;
+                if a.changed {
+                    util::post_data_changed(notify);
+                }
             }
         }
     }
-    let Some(ex) = taskbar::explorer_tray() else { return LRESULT(1) };
+    let Some(ex) = taskbar::explorer_tray() else { return LRESULT(reply.unwrap_or(true) as isize) };
     let mut res = 0usize;
     let ok = SendMessageTimeoutW(ex, WM_COPYDATA, wp, lp, SMTO_ABORTIFHUNG, 2000, Some(&mut res));
+    if let Some(r) = reply {
+        return LRESULT(r as isize);
+    }
     if ok.0 == 0 && cds.dwData == 1 {
         return LRESULT(1);
     }
     LRESULT(res as isize)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn state() -> State {
+        State { hwnd: HWND::default(), icons: Vec::new(), gen: 1, notify: 0, promoted: HashMap::new(), broadcast: None, ticks: 0 }
+    }
+
+    fn msg(message: u32, hwnd: u32, flags: u32, guid: u128) -> TrayData {
+        let mut d: TrayData = unsafe { std::mem::zeroed() };
+        d.message = message;
+        d.nid.hwnd = hwnd;
+        d.nid.uid = 0x64;
+        d.nid.flags = flags;
+        d.nid.callback = 0x460;
+        d.nid.version = 4;
+        d.nid.guid = GUID::from_u128(guid);
+        d
+    }
+
+    /// Windows Güvenliği'nin sırası: önce yalnızca değişiklik (0xAE), reddedilince ekleme (0xAF) ve sürüm
+    #[test]
+    fn unknown_modify_is_rejected_until_added() {
+        let mut st = state();
+        let g = 0xBA82E2DC_F405_47AD_B032_CF0FAA0E3933;
+        assert_eq!(apply(&mut st, &msg(1, 7, 0xAE, g)).reply, Some(false));
+        assert_eq!(st.icons[0].callback, 0);
+        assert_eq!(apply(&mut st, &msg(0, 7, 0xAF, g)).reply, Some(true));
+        assert_eq!(apply(&mut st, &msg(4, 7, 0xAF, g)).reply, Some(true));
+        assert_eq!(st.icons.len(), 1);
+        assert_eq!((st.icons[0].callback, st.icons[0].version), (0x460, 4));
+        assert_eq!(apply(&mut st, &msg(1, 7, 0xAE, g)).reply, Some(true));
+        assert_eq!(st.icons[0].callback, 0x460);
+    }
+
+    #[test]
+    fn guid_icon_found_by_window_and_follows_restart() {
+        let mut st = state();
+        apply(&mut st, &msg(0, 7, 0x2F, 1));
+        apply(&mut st, &msg(4, 7, 0, 0));
+        assert_eq!((st.icons.len(), st.icons[0].version), (1, 4));
+        apply(&mut st, &msg(0, 9, 0x2F, 1));
+        assert_eq!((st.icons.len(), st.icons[0].hwnd, st.icons[0].version), (1, 9, 0));
+    }
 }

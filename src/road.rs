@@ -4,6 +4,7 @@ use windows::Win32::Graphics::Direct2D::ID2D1Bitmap;
 
 use crate::app::Ctx;
 use crate::gfx::{Color, Rect, Surface};
+use crate::scene::free_spans;
 use crate::sprites::{self, Part, RoadMeta};
 use crate::weather::Sky;
 
@@ -144,7 +145,7 @@ fn tile_strip(s: &Surface, strip: &ID2D1Bitmap, x0: f32, x1: f32, gy: f32, sw: f
     }
 }
 
-pub fn draw_road(s: &Surface, art: &RoadArt, car: &mut Car, panels: &[Rect], w: f32, h: f32, ctx: &Ctx, seed: i32) -> Option<f32> {
+pub fn draw_road(s: &Surface, art: &RoadArt, car: &mut Car, panels: &[Rect], bleed: f32, w: f32, h: f32, ctx: &Ctx, seed: i32) -> Option<f32> {
     let m = &art.meta;
     let k = 1.0 / m.zoom;
     let sky = ctx.weather.map(|w| w.sky());
@@ -163,16 +164,7 @@ pub fn draw_road(s: &Surface, art: &RoadArt, car: &mut Car, panels: &[Rect], w: 
     };
     let tset = m.tunnels.get(variant).or_else(|| m.tunnels.get("day"));
 
-    let mut spans = Vec::new();
-    let mut sorted: Vec<Rect> = panels.to_vec();
-    sorted.sort_by(|a, b| a.x.total_cmp(&b.x));
-    let mut x = 0.0;
-    for p in &sorted {
-        spans.push((x, p.x - 8.0));
-        x = p.x + p.w + 8.0;
-    }
-    spans.push((x, w));
-    spans.retain(|&(a, b)| b - a >= 90.0);
+    let spans = free_spans(panels, w, 90.0);
     if spans.is_empty() {
         car.spans.clear();
         return None;
@@ -231,6 +223,12 @@ pub fn draw_road(s: &Surface, art: &RoadArt, car: &mut Car, panels: &[Rect], w: 
         for t in &tunnels {
             let p = t.piece;
             s.sprite(bmp, Rect::new(p.x, p.y, p.w, p.h), Rect::new(t.x, h - p.h * k, p.w * k, p.h * k), t.flip, 1.0);
+            // Tünelin panele bakan kenarı, yuvarlak köşenin arkasına aynalanarak uzar
+            let bw = bleed.min(p.w * k);
+            if bw > 0.0 {
+                let x = if t.flip { t.x + p.w * k } else { t.x - bw };
+                s.sprite(bmp, Rect::new(p.x, p.y, bw / k, p.h), Rect::new(x, h - p.h * k, bw, p.h * k), !t.flip, 1.0);
+            }
         }
     }
 

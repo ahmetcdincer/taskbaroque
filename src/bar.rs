@@ -23,7 +23,8 @@ use crate::media::MediaCmd;
 use crate::monitors::Monitor;
 use crate::preview::{window_title, Preview, PreviewOut};
 use crate::road::{draw_road, Car, RoadArt};
-use crate::scene::{draw_scene, SceneArt, Show};
+use crate::scene::{draw_scene, free_spans, SceneArt, Show};
+use crate::side;
 use crate::skin;
 use crate::tray;
 use crate::trayflyout::{Flyout, FlyoutOut};
@@ -57,6 +58,9 @@ enum Hit {
     TrayIcon(u64),
     TrayMore,
     Desktops,
+    Side(side::Kind),
+    /// Yan medya widget'ı: -1 önceki, 0 oynat/duraklat, 1 sonraki
+    SideMedia(i8),
 }
 
 struct Group {
@@ -93,6 +97,15 @@ pub struct Bar {
     hits: Vec<(Rect, Hit)>,
     hover: Option<Hit>,
     tracking: bool,
+    /// Farenin çubuktaki yatay konumu (büyütme için)
+    mouse_x: Option<f32>,
+    magnify: bool,
+    /// Uygulama başına: büyütme (1 = normal), üzerine gelme (0..1), tıklama zıplaması
+    mag: HashMap<u64, f32>,
+    hov: HashMap<u64, f32>,
+    bounce: HashMap<u64, Instant>,
+    /// Son çizimde simgelerin ortası (büyütme hedefi buna göre hesaplanır)
+    centers: HashMap<u64, f32>,
     sig: String,
     pal: Option<Palette>,
     pub panel: Option<RECT>,
@@ -120,6 +133,8 @@ pub struct Bar {
     /// Gizli simgelerden sağ tıklanan uygulama: onun menüsüne tıklamak paneli kapatmasın
     flyout_pid: u32,
     desktops: (usize, usize),
+    /// Yan medya widget'ının kapak resmi (parça anahtarıyla)
+    side_art: Option<(String, Option<ID2D1Bitmap>)>,
 }
 
 pub struct Out {
@@ -136,7 +151,12 @@ impl Bar {
         let reserved = if top { wk.top - r.top } else { r.bottom - wk.bottom };
         let appbar = reserved <= 0;
         let band = if appbar { bc.total_height() } else { reserved as f32 / scale };
-        let overhang = if bc.dock() { 22.0 } else if bc.floating() { OVERHANG } else { 0.0 };
+        let mut overhang = if bc.dock() { 22.0 } else if bc.floating() { OVERHANG } else { 0.0 };
+        if bc.magnify() {
+            // Büyüyen simge çubuğun dışına taşar; pencere o kadar yüksek olmalı
+            let slot = (bc.height.clamp(28.0, 96.0) - 8.0).max(16.0);
+            overhang = overhang.max(slot * (bc.magnify_scale() - 1.0) + 8.0);
+        }
         let h = band + overhang;
         let w = (r.right - r.left) as f32 / scale;
         let hwnd = create_layered(WS_EX_TOPMOST | WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE)?;
@@ -188,11 +208,18 @@ impl Bar {
             drop_index: 0,
             anim: HashMap::new(),
             anim_last: Instant::now(),
+            mouse_x: None,
+            magnify: bc.magnify(),
+            mag: HashMap::new(),
+            hov: HashMap::new(),
+            bounce: HashMap::new(),
+            centers: HashMap::new(),
             animating: false,
             act: HashMap::new(),
             flyout: None,
             flyout_pid: 0,
             desktops: (1, 0),
+            side_art: None,
         };
         if !bc.start_icon.is_empty() {
             bar.start_bmp = std::fs::read(&bc.start_icon).ok().and_then(|b| bar.surf.bitmap_from_bytes(&b, (64.0 * scale) as u32));
@@ -390,7 +417,7 @@ impl Bar {
             .map(|h| format!("{:x}{}", h.0 as isize, unsafe { IsIconic(*h).as_bool() } as u8))
             .collect();
         format!(
-            "{:?}|{}|{}|{}|{:x}|{:?}|{:?}|{}:{}:{}.{}|{:.0}/{:.0}|{}{}{}|{:?}",
+            "{:?}|{}|{}|{}|{:x}|{:?}|{:?}|{}:{}:{}.{}|{:.0}/{:.0}|{}{}{}|{:?}|{}",
             ctx.feeds.desktops,
             FLASH.with(|f| f.borrow().len()),
             wins.join(","),
@@ -408,6 +435,7 @@ impl Bar {
             ctx.media.artist,
             ctx.media.playing,
             ctx.weather.map(|w| (w.temp.round() as i32, w.code, w.is_day)),
+            side::signature(side::parse(&ctx.cfg.bar.side_left).into_iter().chain(side::parse(&ctx.cfg.bar.side_right)), ctx),
         )
     }
 
@@ -474,7 +502,7 @@ impl Bar {
             if !self.icons.contains_key(&g.id) {
                 let path = match (&g.pinned, g.wins.is_empty()) {
                     (Some(p), true) => Some(resolve_app(p)),
-                    _ => g.wins.first().and_then(|h| util::process_path(*h)).filter(|p| !generic_host(p)),
+                    _ => g.wins.first().and_then(|h| icon_source(*h)),
                 };
                 let bmp = path
                     .and_then(|p| {
@@ -525,6 +553,14 @@ impl Bar {
             }
         }
         self.tray_bmps.retain(|id, _| tray_icons.iter().any(|i| i.id == *id && i.promoted));
+
+        if side::uses(ctx.cfg, "media") {
+            let key = ctx.media.track_key();
+            if self.side_art.as_ref().map(|a| &a.0) != Some(&key) || (ctx.media.thumb.is_some() && self.side_art.as_ref().is_some_and(|a| a.1.is_none())) {
+                let bmp = ctx.media.thumb.as_ref().and_then(|b| self.surf.bitmap_from_bytes(b, 128));
+                self.side_art = Some((key, bmp));
+            }
+        }
 
         let mut anim = std::mem::take(&mut self.anim);
         let now = Instant::now();
@@ -612,7 +648,31 @@ impl Bar {
         }
         let right_w = right.iter().map(|(_, w)| w).sum::<f32>() + 4.0 * right.len().saturating_sub(1) as f32;
         let n = self.groups.len() as f32;
-        let apps_w = (n * slot + (n - 1.0) * gap).max(0.0);
+        // Büyütme: fareye yakın simgeler Gauss eğrisiyle büyür; hedefe yumuşakça yaklaşılır
+        let magnify = bc.magnify() && !self.dragging;
+        let peak = bc.magnify_scale();
+        let ease_mag = 1.0 - (-dt * 16.0).exp();
+        let mut mag = std::mem::take(&mut self.mag);
+        let mut mag_moving = false;
+        for g in &self.groups {
+            let goal = match (magnify, self.mouse_x, self.centers.get(&g.id)) {
+                (true, Some(mx), Some(cx)) => {
+                    let d = (mx - cx) / (slot * 1.35);
+                    1.0 + (peak - 1.0) * (-d * d).exp()
+                }
+                _ => 1.0,
+            };
+            let mut v = mag.get(&g.id).map_or(1.0, |m| m + (goal - m) * ease_mag);
+            if (v - goal).abs() < 0.002 {
+                v = goal;
+            } else {
+                mag_moving = true;
+            }
+            mag.insert(g.id, v);
+        }
+        mag.retain(|id, _| self.groups.iter().any(|g| g.id == *id));
+        let extra: f32 = self.groups.iter().map(|g| slot * (mag.get(&g.id).copied().unwrap_or(1.0) - 1.0)).sum();
+        let apps_w = (n * slot + (n - 1.0) * gap).max(0.0) + extra;
         let media_mid = if dock { None } else { media_w };
         let mid_w = media_mid.map(|w| w + if n > 0.0 { gap } else { 0.0 }).unwrap_or(0.0) + apps_w;
 
@@ -624,23 +684,23 @@ impl Bar {
                 ((self.w - total) / 2.0).max(0.0)
             }
         };
-        let extent;
+        let mut extent;
+        // Paneller ve ayraçlar manzaradan sonra çizilir
         let mut panels: Vec<Rect> = Vec::new();
+        let mut seps: Vec<(f32, f32)> = Vec::new();
         let (start_area, mid_x, right_x) = if dock {
             let mid_part = if mid_w > 0.0 { gap + sep_w + mid_w } else { 0.0 };
             let main_w = (pad + slot + mid_part + pad).min(self.w - 16.0);
             let main = Rect::new(place(main_w), py, main_w, ph);
-            skin::panel(s, main, radius, pal, true);
             panels.push(main);
             let a = Rect::new(main.x + pad, py, slot, ph);
             if pal.separators && mid_w > 0.0 {
-                skin::separator(s, a.x + slot + (gap + sep_w) / 2.0, py + ph / 2.0, slot * 0.6, pal);
+                seps.push((a.x + slot + (gap + sep_w) / 2.0, py + ph / 2.0));
             }
             let cw = if right.is_empty() { 0.0 } else { right_w + 2.0 * pad + 4.0 };
             let c = Rect::new(self.w - 8.0 - cw, py, cw, ph);
             if cw > 0.0 {
-                skin::panel(s, c, radius, pal, true);
-            panels.push(c);
+                panels.push(c);
             }
             extent = main;
             (a, a.x + slot + gap + sep_w, c.x + pad + 2.0)
@@ -653,13 +713,10 @@ impl Bar {
             let a = Rect::new(place(total), py, aw, ph);
             let b = Rect::new(a.x + aw + g, py, bw, ph);
             let c = Rect::new(b.x + bw + g, py, cw, ph);
-            skin::panel(s, a, radius, pal, true);
             panels.push(a);
-            skin::panel(s, b, radius, pal, true);
             panels.push(b);
             if cw > 0.0 {
-                skin::panel(s, c, radius, pal, true);
-            panels.push(c);
+                panels.push(c);
             }
             extent = Rect::new(a.x, py, if cw > 0.0 { c.x + cw } else { b.x + bw } - a.x, ph);
             (a, b.x + (bw - mid_w) / 2.0, c.x + pad + 2.0)
@@ -673,7 +730,6 @@ impl Bar {
             } else {
                 Rect::new(0.0, py, self.w, ph)
             };
-            skin::panel(s, panel, radius, pal, true);
             panels.push(panel);
             extent = panel;
             let start_x = if fl {
@@ -687,24 +743,65 @@ impl Bar {
             if pal.separators {
                 let cy = py + ph / 2.0;
                 if mid_w > 0.0 {
-                    skin::separator(s, a.x + slot + (gap + sep_w) / 2.0, cy, slot * 0.6, pal);
+                    seps.push((a.x + slot + (gap + sep_w) / 2.0, cy));
                 }
                 if !right.is_empty() {
-                    skin::separator(s, rx - (gap + sep_w) / 2.0, cy, slot * 0.6, pal);
+                    seps.push((rx - (gap + sep_w) / 2.0, cy));
                 }
             }
             (a, mid_x, rx)
         };
 
-        let walk_y = match (&self.road, &self.ground, fl && !self.top && bc.terrain) {
-            (Some(art), _, true) => draw_road(s, art, &mut self.car, &panels, self.w, self.overhang + self.band, ctx, self.mon.rect.left),
-            (None, Some(art), true) => draw_terrain(s, art, &panels, self.w, self.overhang + self.band, ctx, self.mon.rect.left),
+        // Yan widget'lar: çubuktan dışa doğru, çubukla aynı yükseklikte
+        let mut sides: Vec<(Rect, side::Kind)> = Vec::new();
+        if fl {
+            let end = extent.x + extent.w;
+            // Dock'ta sağdaki ayrı panelin üstüne binmesin
+            let max_x = panels.iter().filter(|p| p.x >= end).map(|p| p.x - 6.0).fold(self.w - 8.0, f32::min);
+            sides = side::layout(extent, &side::parse(&bc.side_left), &side::parse(&bc.side_right), 6.0, 8.0, max_x);
+            for (r, _) in &sides {
+                let (x0, x1) = (extent.x.min(r.x), (extent.x + extent.w).max(r.x + r.w));
+                extent = Rect::new(x0, extent.y, x1 - x0, extent.h);
+                panels.push(*r);
+            }
+        }
+
+        // Manzara panellere bitişir; köşelerin arkasını doldurur ama panelin içinden görünmez
+        let h = self.overhang + self.band;
+        let scenic = fl && !self.top && bc.terrain;
+        let holes: Vec<Rect> = panels.iter().map(|p| p.inset(0.5)).collect();
+        let masked = scenic && s.push_exclude(Rect::new(0.0, 0.0, self.w, h), &holes, (radius - 0.5).max(0.0));
+        let bleed = if masked { radius } else { 0.0 };
+        let walk_y = match (&self.road, &self.ground, scenic) {
+            (Some(art), _, true) => draw_road(s, art, &mut self.car, &panels, bleed, self.w, h, ctx, self.mon.rect.left),
+            (None, Some(art), true) => draw_terrain(s, art, &panels, self.w, h, ctx, self.mon.rect.left),
             (None, None, true) => match &self.scene {
-                Some(art) => draw_scene(s, art, &mut self.show, &panels, self.w, self.overhang + self.band, ctx, self.mon.rect.left),
+                Some(art) => draw_scene(s, art, &mut self.show, &panels, bleed, self.w, h, ctx, self.mon.rect.left),
                 None => None,
             },
             _ => None,
         };
+        if masked {
+            s.pop_layer();
+        }
+        for p in &panels {
+            skin::panel(s, *p, radius, pal, true);
+        }
+        for (x, cy) in seps {
+            skin::separator(s, x, cy, slot * 0.6, pal);
+        }
+        for (r, kind) in sides {
+            hover_bg(r.inset(4.0), Hit::Side(kind));
+            let on = match hover {
+                Some(Hit::SideMedia(c)) => Some(c),
+                _ => None,
+            };
+            let art = self.side_art.as_ref().and_then(|a| a.1.as_ref());
+            for (br, cmd) in side::draw(s, ctx, kind, r, on, art) {
+                hits.push((br, Hit::SideMedia(cmd)));
+            }
+            hits.push((r, Hit::Side(kind)));
+        }
 
         let r = Rect::new(start_area.x + (start_area.w - slot) / 2.0, y, slot, slot);
         skin::start_button(s, r, pal, hover == Some(Hit::Start), icon, self.start_bmp.as_ref());
@@ -734,15 +831,28 @@ impl Bar {
         let ins = drag_left
             .map(|dl| (0..others.len()).filter(|j| x + *j as f32 * step < dl).count())
             .unwrap_or(0);
-        let mut animating = false;
+        let mut animating = mag_moving;
+        let mag_of = |gi: usize| mag.get(&self.groups[gi].id).copied().unwrap_or(1.0);
+        // Büyütmede sıradaki her simgenin ortası (normal simgenin sol kenarı cinsinden)
+        let mut offs = Vec::with_capacity(others.len());
+        let mut acc = 0.0;
+        for &gi in &others {
+            let w = slot * mag_of(gi);
+            offs.push(acc + (w - slot) / 2.0);
+            acc += w + gap;
+        }
+        let ease_hov = 1.0 - (-dt * 14.0).exp();
+        let mut hov = std::mem::take(&mut self.hov);
+        let mut centers = HashMap::new();
         let mut act = std::mem::take(&mut self.act);
         let ease_act = 1.0 - (-dt * 14.0).exp();
         let mut placed: Vec<(usize, f32)> = Vec::new();
         for (j, &gi) in others.iter().enumerate() {
             let idx = if drag_id.is_some() && j >= ins { j + 1 } else { j };
-            let tx = x + idx as f32 * step;
+            let tx = if magnify { x + offs[j] } else { x + idx as f32 * step };
             let id = self.groups[gi].id;
-            let mut cur = anim.get(&id).map_or(tx, |a| a + (tx - a) * ease);
+            // Büyütmede konum gecikmeden izlenir; yoksa komşularla üst üste biner
+            let mut cur = if magnify { tx } else { anim.get(&id).map_or(tx, |a| a + (tx - a) * ease) };
             if (cur - tx).abs() < 0.3 {
                 cur = tx;
             } else {
@@ -764,16 +874,42 @@ impl Bar {
             let r = Rect::new(ax, y - if lifted { 3.0 } else { 0.0 }, slot, slot);
             let active = g.wins.contains(&fg);
             let hovered = hover == Some(Hit::App(g.id)) || self.preview.as_ref().is_some_and(|p| p.group == g.id);
-            let mag = match (dock, hovered_i) {
-                _ if lifted => 1.08,
-                (true, Some(h)) if drag_id.is_none() && h == gi => 1.15,
-                _ => 1.0,
+            // Üzerine gelme geçişi: arka plan belirir, simge hafifçe büyüyüp yükselir
+            let hgoal = if hovered && drag_id.is_none() { 1.0 } else { 0.0 };
+            let mut hv = hov.get(&g.id).map_or(hgoal, |v| v + (hgoal - v) * ease_hov);
+            if (hv - hgoal).abs() < 0.01 {
+                hv = hgoal;
+            } else {
+                animating = true;
+            }
+            hov.insert(g.id, hv);
+            centers.insert(g.id, ax + slot / 2.0);
+            let _ = hovered_i;
+            let mag = if lifted {
+                1.08
+            } else if magnify {
+                mag_of(gi)
+            } else {
+                1.0 + 0.07 * hv
             };
+            // Tıklayınca kısa bir zıplama
+            let jump = match self.bounce.get(&g.id) {
+                Some(t0) if t0.elapsed().as_secs_f32() < 0.55 => {
+                    animating = true;
+                    let k = t0.elapsed().as_secs_f32() / 0.55;
+                    (k * std::f32::consts::PI * 2.0).sin().abs() * 6.0 * (1.0 - k)
+                }
+                _ => 0.0,
+            };
+            let lift = if magnify { 0.0 } else { 1.5 * hv } + jump;
+            let lift = if self.top { -lift } else { lift };
             let ms = slot * mag;
             let tr = if tiled { Rect::new(r.x, r.y - 2.0, slot, slot) } else { r };
-            let tr = Rect::new(tr.x + (slot - ms) / 2.0, tr.y + slot - ms, ms, ms);
+            // Alttaki çubukta yukarı, üstteki çubukta aşağı doğru büyür
+            let ty = if self.top { tr.y } else { tr.y + slot - ms };
+            let tr = Rect::new(tr.x + (slot - ms) / 2.0, ty - lift, ms, ms);
             let flashing = !active && FLASH.with(|f| g.wins.iter().any(|h| f.borrow().contains(&(h.0 as isize))));
-            skin::tile(s, tr, pal, active, hovered && !dock);
+            skin::tile(s, tr, pal, active, if magnify { 0.0 } else { hv });
             if flashing {
                 s.fill_round(tr, 8.0, Color::rgba(255, 159, 67, 90));
                 s.stroke_round(tr.inset(0.5), 8.0, 1.0, Color::rgba(255, 159, 67, 200));
@@ -838,9 +974,15 @@ impl Bar {
                     s.fill_round(Rect::new(cx - iw / 2.0, iy - 1.25, iw, 2.5), 1.0, ic);
                 }
             }
-            hits.push((r, Hit::App(g.id)));
+            let cell = if magnify { slot * mag + gap } else { slot };
+            hits.push((Rect::new(r.x + slot / 2.0 - cell / 2.0, r.y, cell, slot), Hit::App(g.id)));
         }
         act.retain(|id, _| self.groups.iter().any(|g| g.id == *id));
+        hov.retain(|id, _| self.groups.iter().any(|g| g.id == *id));
+        self.bounce.retain(|_, t| t.elapsed().as_secs_f32() < 0.55);
+        self.hov = hov;
+        self.mag = mag;
+        self.centers = centers;
         self.act = act;
         self.anim = anim;
         self.animating = animating;
@@ -1363,6 +1505,12 @@ impl Bar {
                     }
                     self.tracking = true;
                 }
+                let mx = lp_x(lp, self.surf.scale);
+                if self.magnify && self.mouse_x != Some(mx) {
+                    self.mouse_x = Some(mx);
+                    self.sig.clear();
+                    out.repaint = true;
+                }
                 let h = self.hit_at(lp);
                 if h != self.hover {
                     self.hover = h;
@@ -1388,6 +1536,10 @@ impl Bar {
             WM_MOUSELEAVE_ => {
                 self.tracking = false;
                 self.pending = None;
+                if self.mouse_x.take().is_some() {
+                    self.sig.clear();
+                    out.repaint = true;
+                }
                 if self.hover.take().is_some() {
                     out.repaint = true;
                 }
@@ -1435,14 +1587,18 @@ impl Bar {
                 Some(Hit::Start) => util::send_win(None),
                 Some(Hit::App(id)) => {
                     self.pending = None;
+                    self.bounce.insert(id, Instant::now());
                     self.click_group(id);
                     out.repaint = true;
                 }
-                Some(Hit::Media) => out.action = Some(Action::Media(MediaCmd::Toggle)),
-                Some(Hit::Clock) => util::send_win(Some(VK_N)),
-                Some(Hit::Sys) => out.action = Some(Action::Open("taskmgr")),
+                Some(Hit::Media) | Some(Hit::SideMedia(0)) => out.action = Some(Action::Media(MediaCmd::Toggle)),
+                Some(Hit::SideMedia(c)) => out.action = Some(Action::Media(if c < 0 { MediaCmd::Prev } else { MediaCmd::Next })),
+                Some(Hit::Side(side::Kind::Github)) => out.action = Some(Action::OpenUrl("https://github.com/pulls".into())),
+                Some(Hit::Side(side::Kind::Media | side::Kind::Markets)) => {}
+                Some(Hit::Clock) | Some(Hit::Side(side::Kind::Clock)) => util::send_win(Some(VK_N)),
+                Some(Hit::Sys) | Some(Hit::Side(side::Kind::Sysmon)) => out.action = Some(Action::Open("taskmgr")),
                 Some(Hit::Battery) => out.action = Some(Action::Open("ms-settings:batterysaver")),
-                Some(Hit::Weather) => out.action = Some(Action::Open("msnweather://forecast")),
+                Some(Hit::Weather) | Some(Hit::Side(side::Kind::Weather)) => out.action = Some(Action::Open("msnweather://forecast")),
                 Some(Hit::TrayIcon(id)) => out.action = Some(Action::TrayClick(id, false)),
                 Some(Hit::TrayMore) => {
                     self.toggle_flyout();
@@ -1708,21 +1864,10 @@ fn draw_terrain(s: &Surface, art: &GroundArt, panels: &[Rect], w: f32, h: f32, c
     let gy = h - gh;
     let walk_y = gy + gh * 0.3;
 
-    let mut spans = Vec::new();
-    let mut sorted: Vec<Rect> = panels.to_vec();
-    sorted.sort_by(|a, b| a.x.total_cmp(&b.x));
-    let mut x = 0.0;
-    for p in &sorted {
-        spans.push((x, p.x - 8.0));
-        x = p.x + p.w + 8.0;
-    }
-    spans.push((x, w));
+    let spans = free_spans(panels, w, 50.0);
     let strip = if snowy { art.snow.as_ref().unwrap_or(&art.strip) } else { &art.strip };
     let mut any = false;
     for (si, &(a, b)) in spans.iter().enumerate() {
-        if b - a < 50.0 {
-            continue;
-        }
         any = true;
         let mut x0 = a;
         let mut x1 = b;
@@ -1815,8 +1960,25 @@ fn hash(s: &str) -> u64 {
 fn process_key(h: HWND) -> String {
     match util::process_path(h).map(|p| app_key(&p)) {
         Some(p) if !p.ends_with("\\applicationframehost.exe") => p,
-        _ => format!("hwnd:{:x}", h.0 as isize),
+        // Mağaza uygulaması: aynı uygulamanın pencereleri kimliğiyle gruplanır
+        _ => match util::window_aumid(h) {
+            Some(id) => format!("aumid:{}", id.to_lowercase()),
+            None => format!("hwnd:{:x}", h.0 as isize),
+        },
     }
+}
+
+/// Pencerenin ikonunun alınacağı yer. Mağaza uygulamalarının (ApplicationFrameHost içinde açılanlar ya da
+/// WindowsApps altındakiler) ikonu kendi kimliğiyle `shell:AppsFolder` üzerinden alınır.
+fn icon_source(h: HWND) -> Option<String> {
+    let path = util::process_path(h);
+    let packaged = path.as_deref().map_or(true, |p| generic_host(p) || p.to_lowercase().contains("\\windowsapps\\"));
+    if packaged {
+        if let Some(id) = util::window_aumid(h) {
+            return Some(format!("shell:AppsFolder\\{id}"));
+        }
+    }
+    path.filter(|p| !generic_host(p))
 }
 
 fn class_name(h: HWND) -> String {

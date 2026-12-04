@@ -8,6 +8,8 @@ use windows::Win32::UI::WindowsAndMessaging::*;
 
 pub const WM_APP_HOTKEY: u32 = WM_APP + 12;
 pub const WM_APP_PICK: u32 = WM_APP + 13;
+/// Win+Alt+Sağ: kenar paneli
+pub const WM_APP_PANEL: u32 = WM_APP + 14;
 const WM_HOOK_MOUSE: u32 = WM_APP + 1;
 
 static HOST: AtomicIsize = AtomicIsize::new(0);
@@ -15,6 +17,7 @@ static THREAD: AtomicU32 = AtomicU32::new(0);
 static ENABLED: AtomicBool = AtomicBool::new(false);
 static LAUNCHER: AtomicBool = AtomicBool::new(false);
 static PICKING: AtomicBool = AtomicBool::new(false);
+static PANEL: AtomicBool = AtomicBool::new(false);
 
 pub fn start(host: HWND) {
     HOST.store(host.0 as isize, Ordering::SeqCst);
@@ -42,6 +45,10 @@ pub fn start(host: HWND) {
 pub fn configure(enabled: bool, launcher: bool) {
     ENABLED.store(enabled, Ordering::SeqCst);
     LAUNCHER.store(launcher, Ordering::SeqCst);
+}
+
+pub fn set_panel(on: bool) {
+    PANEL.store(on, Ordering::SeqCst);
 }
 
 pub fn set_picking(on: bool) {
@@ -82,6 +89,13 @@ unsafe extern "system" fn keyboard(code: i32, wp: WPARAM, lp: LPARAM) -> LRESULT
             if PICKING.load(Ordering::SeqCst) && vk == VK_ESCAPE {
                 if down {
                     post(WM_APP_PICK, 0);
+                }
+                return LRESULT(1);
+            }
+            if PANEL.load(Ordering::SeqCst) && vk == VK_RIGHT && (held(VK_LWIN) || held(VK_RWIN)) && held(VK_MENU) && !held(VK_CONTROL) && !held(VK_SHIFT) {
+                if down {
+                    post(WM_APP_PANEL, 0);
+                    mask_start_menu();
                 }
                 return LRESULT(1);
             }

@@ -274,6 +274,14 @@ pub fn lock() {
     }
 }
 
+/// Pencereler kapanıp ekrandan çekilsin diye biraz bekleyip ekran alıntısını başlatır.
+pub fn screenshot_after(ms: u64) {
+    std::thread::spawn(move || {
+        std::thread::sleep(std::time::Duration::from_millis(ms));
+        screenshot();
+    });
+}
+
 pub fn screenshot() {
     let key = |vk: VIRTUAL_KEY, up: bool| INPUT {
         r#type: INPUT_KEYBOARD,

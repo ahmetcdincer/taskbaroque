@@ -43,7 +43,8 @@ To uninstall, pick Taskbaroque under **Settings → Apps**. Your settings are ke
 
 ### Taskbar
 
-- **Four layouts:** Rounded, Modular, Dock and Full width. In full width, the Start button stays centered.
+- **Seven ready-made layouts:** Taskbar (Windows 11), Windows 10, Floating, Modular, Dock, macOS (a menu bar on top and a dock below) and Top panel. Switch with one click from the gallery in Settings → Appearance.
+- **Magnification.** Like macOS, the icon under the mouse and its neighbours grow as the mouse nears; the amount is adjustable.
 - **Grouped windows.** Windows of the same app share one icon. Hovering opens live previews where you can switch to a window or close it.
 - **Drag and drop.** Hold a file over an icon and the app comes to the front. If it has several windows, the previews open.
 - **Pinning.** Pin apps to the bar. Your Windows taskbar pins are imported automatically on first launch.
@@ -52,13 +53,15 @@ To uninstall, pick Taskbaroque under **Settings → Apps**. Your settings are ke
 - **Apps that need attention.** When an app asks for attention, its icon lights up orange.
 - **Notification area.** Tray icons and the hidden icons panel. Single and double clicks work just like in Windows.
 - **Right cluster.** Weather, CPU and RAM, battery, clock and virtual desktop dots.
-- **Your own launcher.** The Start button can open a fast app search instead of the Windows menu. You can also replace the Start icon with your own image.
+- **Your own launcher.** The Start button can open the Taskbaroque launcher instead of the Windows menu: search, apps, an all-apps list and power buttons. You can also replace the Start icon with your own image.
 - **Keyboard shortcuts.** `Win + 1…9` opens the apps on the bar, and `Alt + Space` opens the launcher.
 - **Fullscreen detection.** While a game or video is fullscreen, the bar hides itself on that screen.
 
 ### Notch
 
 A panel at the top of the screen that opens when you hover over it. Small audio bars move while music is playing. A volume indicator appears when you change the volume, and a warning appears while the microphone or camera is in use. Visibility options: always, while media is playing, on hover, or off.
+
+The notch can sit horizontally on the top edge or vertically on the left or right edge. Unlock its position and drag it by an empty spot to move it. Choose which tabs it shows in Settings → Notch → **Tabs**.
 
 | | |
 |---|---|
@@ -68,6 +71,10 @@ A panel at the top of the screen that opens when you hover over it. Small audio 
 | **Quick:** Focus mode, dark theme, volume, microphone, Bluetooth, Wi-Fi, screenshot, color picker, new desktop and lock. | **Timer:** Preset durations and a Pomodoro timer. |
 | <img src="docs/images/notch-agent.png" alt="Agent tab"> | <img src="docs/images/notch-history.png" alt="Notification history"> |
 | **Agent:** What Claude Code is doing right now, live. | **History:** Recent notifications. Click one to jump to its app. |
+
+**Agent approvals:** When Claude Code asks for permission to run a command or change a file, the notch opens and shows what it wants to do. Answer **Allow** or **Deny** without switching to the terminal, or pick **In terminal** to decide there.
+
+<img src="docs/images/notch-approval.png" width="500" alt="Agent approval in the notch">
 
 Other tabs:
 
@@ -93,23 +100,29 @@ The Quick tab also shows the battery level of Bluetooth devices such as headphon
 - **Photo frame:** Shows the photos in a folder you choose, one after another.
 - **GitHub:** Your open pull requests and their CI status (via the gh CLI).
 
+**Widgets beside the bar:** Put the clock, weather, media, system, markets and GitHub widgets to the left or right of the bar, at the same height as the bar; the scene continues next to them. Settings → Widgets → **Left of the bar / Right of the bar**. Not shown in the full width layout.
+
+**Side panel:** Rest the mouse in the middle of the right screen edge (or press Win+Alt+Right) and a panel slides in: clock and weather, quick actions, Spotify/media controls, favorites, system, GitHub PRs, recent VS Code projects and a quick note. Drag files, folders or programs onto favorites, add them with +, or right-click an app on the bar or in the launcher and choose **Add to side panel**. Right-click › **Move to group** sorts favorites into groups. Click the GitHub or VS Code heading to collapse or expand that section. Clicking a VS Code project opens it, or brings its window forward if it is already open. Choose the sections in Settings → Widgets → **Sections**.
+
+<img src="docs/images/panel.png" width="400" alt="Side panel">
+
 Drag widgets to move them, even to another screen, and lock them in place. Their positions are saved automatically.
 
 ### Pet
 
-A pixel-art character that wanders beside the bar. It walks, runs, jumps and sleeps; pick it up with the mouse or hover over it to pet it. Choose it in Settings → Pet → **Character**.
+A pixel-art character that wanders beside the bar. It walks, runs, jumps and sleeps; pick it up with the mouse or hover over it to pet it. Choose it in Settings → Scenery & pet → **Character**.
 
 <img src="docs/images/pets-walk.gif" alt="Pets walking">
 
-**Chameleon, Firefly, Fox, Hedgehog, Puppy, Orange cat, Black cat, Grey cat** and **Wolfdog**. Each one has its own special move: the fox pounces, the hedgehog rolls into a ball, the cat stretches, the wolfdog howls…
+**Chameleon, Firefly, Fox, Hedgehog, Puppy, Orange cat, Black cat, Grey cat, Wolfdog, Rubber duck** and **Parrot**. Each one has its own special move: the fox pounces, the hedgehog rolls into a ball, the cat stretches, the wolfdog howls…
 
 <img src="docs/images/pets-special.gif" alt="The pets' special moves">
 
-The first five pets also keep their classic drawings: turn off Settings → Pet → **Pixel art**.
+The first five pets also keep their classic drawings: turn off Settings → Scenery & pet → **Pixel art**.
 
 ### Scenes
 
-The sides of the bar can show a pixel-art scene, and the pet walks on its ground. Choose one in Settings → Pet → **Ground style**. Landmarks (mosques, the Earth, a cabin…) appear only **once** and are shared between the two sides of the bar, so nothing repeats. Between 20:00 and 06:00, scenes with a night version switch to it automatically.
+The sides of the bar can show a pixel-art scene, and the pet walks on its ground. Choose one in Settings → Scenery & pet → **Scenery**. Landmarks (mosques, the Earth, a cabin…) appear only **once** and are shared between the two sides of the bar, so nothing repeats. Between 20:00 and 06:00, scenes with a night version switch to it automatically.
 
 In the images below, the top row is the **left** of the bar and the bottom row is the **right**.
 
@@ -163,6 +176,22 @@ In the images below, the top row is the **left** of the bar and the bottom row i
 
 **Road** — a road with tunnels; now and then a car drives in one tunnel and out of the other.
 
+#### Animated scenes
+
+These three scenes never stand still. Everything moves slowly and calmly; nothing pops up out of nowhere or loops fast. Turn the characters off in Settings → Scenery & pet → **Moving characters**.
+
+**Galaxy** — the spiral galaxy, the nebula and the black hole's glowing disk slowly turn; the ringed planet's surface drifts by. Starships drop out of hyperspace, cruise for a while and jump away again. Now and then a shooting star passes and space whales swim by.
+
+<img src="docs/images/scene-galaxy.gif" alt="Galaxy scene">
+
+**Developer world** — a server room, developers at work in the office, code scrolling in a terminal, a rocket getting ready for launch on the campus. Robots and bugs walk around, drones fly.
+
+<img src="docs/images/scene-developer.gif" alt="Developer world scene">
+
+**Construction site** — the excavator digs, the crane carries loads, the roller and the paver build the road, the tipper truck unloads, the concrete pump works. Workers shovel, lay bricks and carry planks; trucks and wheelbarrows come and go.
+
+<img src="docs/images/scene-construction.gif" alt="Construction site scene">
+
 #### Shows
 
 Some scenes play a short show now and then (every 25–70 seconds, so they stay light on the CPU):
@@ -175,11 +204,11 @@ Some scenes play a short show now and then (every 25–70 seconds, so they stay 
 
   <img src="docs/images/show-football.gif" alt="Football characters">
 
-Turn the shows off with the **Space fight / Football match** option below the scene.
+Turn the shows off with the **Space fight / Football match** option in Settings → Scenery & pet.
 
 ### Themes
 
-12 built-in themes: Midnight blue, Light, Aurora, Frosted glass, Neon, Forest, Brushed metal, Retro pixel, Pastel, Minimal, Sunset and Black (AMOLED). Optionally, the accent color is taken from your wallpaper.
+16 built-in themes: Midnight blue, Light, Aurora, Frosted glass, Neon, Forest, Brushed metal, Retro pixel, Pastel, Minimal, Sunset, Black (AMOLED) and four dark themes that fade from black: Obsidian, Midnight, Plum and Ember. You can pick your own accent, bar and text colors, or take the accent color from your wallpaper.
 
 ### Notifications
 
@@ -219,13 +248,14 @@ taskbaroque.exe --notify "Build finished" --title "Warp" --sound
 
 ## Settings
 
-To open the settings window, right-click the bar and choose **Settings**. Everything can be changed there, and changes apply instantly. (The screenshots below show the Turkish interface.)
+To open the settings window, right-click the bar and choose **Settings**. Everything can be changed there, and changes apply instantly. Settings are grouped by topic, and options that depend on another setting only appear while it is on. (The screenshots below show the Turkish interface.)
 
 | | |
 |---|---|
 | <img src="docs/images/settings-appearance.png" alt="Appearance settings"> | <img src="docs/images/settings-taskbar.png" alt="Taskbar settings"> |
-| <img src="docs/images/settings-notch.png" alt="Notch settings"> | <img src="docs/images/settings-pet.png" alt="Pet settings"> |
-| <img src="docs/images/settings-widgets.png" alt="Widget settings"> | <img src="docs/images/settings-general.png" alt="General settings"> |
+| <img src="docs/images/settings-notch.png" alt="Notch settings"> | <img src="docs/images/settings-scenery.png" alt="Scenery and pet settings"> |
+| <img src="docs/images/settings-widgets.png" alt="Widget settings"> | <img src="docs/images/settings-notifications.png" alt="Notification settings"> |
+| <img src="docs/images/settings-general.png" alt="General settings"> | |
 
 Advanced settings live in `%APPDATA%\Taskbaroque\config.toml`. Changes apply as soon as you save the file. You can also define your own theme with a `[themes.name]` section.
 
