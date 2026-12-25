@@ -123,6 +123,8 @@ struct App {
     picker: Option<crate::picker::Picker>,
     bt_state: Arc<Mutex<Vec<crate::devices::BtDevice>>>,
     bt_alerted: Vec<String>,
+    /// Kapanış temizliği yapıldı mı (çıkış ve Windows kapanışı ikisi birden gelebilir)
+    closed: bool,
 }
 
 macro_rules! ctx {
@@ -238,7 +240,7 @@ impl App {
 
     fn refresh_wallpaper_accent(&mut self) {
         let c = if self.cfg.general.wallpaper_accent { crate::system::wallpaper_accent() } else { None };
-        *config::WALL_ACCENT.lock().unwrap() = c;
+        *config::WALL_ACCENT.lock().unwrap_or_else(std::sync::PoisonError::into_inner) = c;
     }
 
     fn feed_cfg(cfg: &Config) -> FeedCfg {
@@ -325,6 +327,7 @@ impl App {
         self.cfg_mtime = config::mtime();
         match config::load() {
             Ok(c) => {
+                RELOAD_ERR.lock().unwrap_or_else(std::sync::PoisonError::into_inner).clear();
                 i18n::set(&c.general.language);
                 if c.weather != self.cfg.weather {
                     let _ = self.weather_tx.send(c.weather.clone());
@@ -360,7 +363,15 @@ impl App {
                     st.draw(&ctx);
                 }
             }
-            Err(e) => util::message_box(&e),
+            // Elle düzenlenen dosyada hata: eski ayarlar geçerli kalır, uyarı çubuğu dondurmaz
+            Err(e) => {
+                // Aynı hata için dosya her kaydedildiğinde yeni kutu açılmasın
+                let mut last = RELOAD_ERR.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+                if *last != e {
+                    last.clone_from(&e);
+                    util::message_box_async(e);
+                }
+            }
         }
     }
 
@@ -442,7 +453,7 @@ impl App {
     }
 
     fn bt_arrived(&mut self) {
-        let bt = self.bt_state.lock().unwrap().clone();
+        let bt = self.bt_state.lock().unwrap_or_else(std::sync::PoisonError::into_inner).clone();
         for d in &bt {
             let low = d.percent <= 15;
             let known = self.bt_alerted.contains(&d.name);
@@ -459,7 +470,7 @@ impl App {
 
     fn tick_screen(&mut self) {
         self.tracker.tick(self.media.playing);
-        if self.slow_tick % 5 == 0 || self.feeds.screen_top.is_empty() {
+        if self.slow_tick.is_multiple_of(5) || self.feeds.screen_top.is_empty() {
             self.feeds.screen_total = self.tracker.total();
             self.feeds.screen_top = self.tracker.top(5);
         }
@@ -490,7 +501,7 @@ impl App {
     }
 
     fn feeds_arrived(&mut self) {
-        let data = self.feed_state.lock().unwrap().clone();
+        let data = self.feed_state.lock().unwrap_or_else(std::sync::PoisonError::into_inner).clone();
         let mut changes = Vec::new();
         for pr in &data.prs {
             if let Some(old) = self.feeds.data.prs.iter().find(|o| o.url == pr.url) {
@@ -518,7 +529,7 @@ impl App {
         if let Some(x) = self.pet.as_ref().map(|p| p.x()) {
             let mon = self.pet_ground(x).map(|(_, m)| m);
             let bar = mon.and_then(|m| self.bars.iter().find(|b| b.monitor().hmon == m.hmon));
-            let visible = bar.map_or(true, |b| b.visible());
+            let visible = bar.is_none_or(|b| b.visible());
             let count = self.bars.first().map(|b| b.app_count()).unwrap_or(0);
             let target = (count > self.app_count).then(|| bar.and_then(|b| b.last_app_x())).flatten();
             self.app_count = count;
@@ -628,6 +639,7 @@ impl App {
         const PIN: u32 = 9;
         const END_TASK: u32 = 10;
         const FAVORITE: u32 = 11;
+        const BADGE: u32 = 12;
         const WIN_BASE: u32 = 100;
         let Some(&first) = wins.first() else { return };
         let h = util::hwnd(first);
@@ -660,6 +672,14 @@ impl App {
             }
             e.push(Entry::item(LOCATION, tr("Dosya konumunu aç"), '\u{E838}'));
             e.push(Entry::item(HIDE_APP, tr("Görev çubuğunda gösterme"), '\u{ED1A}'));
+            // Rozet (Discord'un okunmamış sayısı gibi) yalnızca varsa ya da kapatılmışsa sorulur
+            let exe = path.as_deref().and_then(|p| Path::new(p).file_name()).map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
+            let muted = self.cfg.bar.no_badges.iter().any(|x| x.eq_ignore_ascii_case(&exe));
+            if muted {
+                e.push(Entry::item(BADGE, tr("Rozeti göster"), '\u{E7E7}'));
+            } else if wins.iter().any(|w| crate::taskband::overlay(util::hwnd(*w)).is_some()) {
+                e.push(Entry::item(BADGE, tr("Rozeti gösterme"), '\u{E7ED}'));
+            }
             e.push(Entry::Sep);
         }
         let (iconic, zoomed) = unsafe { (IsIconic(h).as_bool(), IsZoomed(h).as_bool()) };
@@ -707,6 +727,12 @@ impl App {
                 FAVORITE => {
                     if let Some(p) = &path {
                         crate::panel::add_favorite(p, None);
+                    }
+                }
+                BADGE => {
+                    if let Some(exe) = path.as_deref().and_then(|p| Path::new(p).file_name()) {
+                        config::toggle_badge(&exe.to_string_lossy());
+                        self.reload();
                     }
                 }
                 HIDE_APP => {
@@ -1022,9 +1048,28 @@ impl App {
         }
     }
 
+    /// Çıkarken ve Windows kapanırken: kayıtları yazar, görev çubuğunu Windows'a geri verir.
+    fn shutdown(&mut self) {
+        if self.closed {
+            return;
+        }
+        self.closed = true;
+        tray_icon(self.host, false);
+        self.tracker.save();
+        feeds::restore_windows_dnd();
+        crate::taskband::stop();
+        tray::stop();
+        taskbar::restore();
+    }
+
     fn handle(&mut self, hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> Option<LRESULT> {
         if msg == WM_CLOSE && hwnd == self.host {
             unsafe { PostQuitMessage(0) };
+            return Some(LRESULT(0));
+        }
+        // Windows kapanıyor/oturum kapanıyor: süreç birazdan sonlandırılacak, ekran süresini kaybetme
+        if msg == WM_ENDSESSION && hwnd == self.host && wp.0 != 0 {
+            self.shutdown();
             return Some(LRESULT(0));
         }
         if msg == self.taskbar_created {
@@ -1082,8 +1127,8 @@ impl App {
                 WM_APP_DATA => {
                     self.feeds_arrived();
                     self.bt_arrived();
-                    self.media = self.media_state.lock().unwrap().clone();
-                    self.weather = self.weather_state.lock().unwrap().clone();
+                    self.media = self.media_state.lock().unwrap_or_else(std::sync::PoisonError::into_inner).clone();
+                    self.weather = self.weather_state.lock().unwrap_or_else(std::sync::PoisonError::into_inner).clone();
                     self.paint_all(false);
                 }
                 WM_APP_REBUILD => self.rebuild(),
@@ -1311,7 +1356,37 @@ fn tray_icon(host: HWND, add: bool) {
     }
 }
 
+/// Panik korumalı giriş noktası; asıl iş `wndproc_body`.
 unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> LRESULT {
+    crate::util::guard(|| unsafe { wndproc_body(hwnd, msg, wp, lp) }).unwrap_or_else(|| {
+        heal_after_panic();
+        DefWindowProcW(hwnd, msg, wp, lp)
+    })
+}
+
+/// Son yeniden yükleme hatası (aynı uyarı tekrar tekrar açılmasın)
+static RELOAD_ERR: Mutex<String> = Mutex::new(String::new());
+
+/// Bir pencere yordamı panik attı: çizim yarıda kalmış ve çubuk boş/eski görünebilir. Kısa
+/// süre sonra her şey yeniden kurulur; döngüye girmesin diye en fazla 10 sn'de bir ve oturum
+/// başına 5 kez.
+fn heal_after_panic() {
+    use std::sync::atomic::AtomicU64;
+    static LAST: AtomicU64 = AtomicU64::new(0);
+    static COUNT: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
+    let now = unsafe { windows::Win32::System::SystemInformation::GetTickCount64() };
+    let last = LAST.load(Ordering::Relaxed);
+    if (last != 0 && now.saturating_sub(last) < 10_000) || COUNT.load(Ordering::Relaxed) >= 5 {
+        return;
+    }
+    LAST.store(now, Ordering::Relaxed);
+    COUNT.fetch_add(1, Ordering::Relaxed);
+    unsafe {
+        let _ = SetTimer(util::hwnd(HOST.load(Ordering::SeqCst)), TIMER_REBUILD, 800, None);
+    }
+}
+
+unsafe fn wndproc_body(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> LRESULT {
     match msg {
         WM_WINDOWPOSCHANGING if GetWindowLongPtrW(hwnd, GWLP_USERDATA) == DESKTOP_LAYER => {
             let pos = &mut *(lp.0 as *mut WINDOWPOS);
@@ -1331,7 +1406,20 @@ unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) 
     r.unwrap_or_else(|| DefWindowProcW(hwnd, msg, wp, lp))
 }
 
+/// Panik korumalı giriş noktası; asıl iş `win_event_body`.
 unsafe extern "system" fn win_event(
+    _hook: HWINEVENTHOOK,
+    event: u32,
+    hwnd: HWND,
+    id_object: i32,
+    id_child: i32,
+    _thread: u32,
+    _time: u32,
+) {
+    let _ = crate::util::guard(|| unsafe { win_event_body(_hook, event, hwnd, id_object, id_child, _thread, _time) });
+}
+
+unsafe fn win_event_body(
     _hook: HWINEVENTHOOK,
     event: u32,
     hwnd: HWND,
@@ -1345,6 +1433,10 @@ unsafe extern "system" fn win_event(
     }
     if event == EVENT_OBJECT_SHOW && taskbar::is_tray(hwnd) {
         taskbar::enforce();
+    }
+    // Rozetli uygulamaya geçildi: rozet görüldü (yenilemeyi aşağıdaki istek yapar)
+    if event == EVENT_SYSTEM_FOREGROUND {
+        crate::taskband::seen(hwnd);
     }
     if !REFRESH_PENDING.swap(true, Ordering::SeqCst) {
         let _ = PostMessageW(util::hwnd(HOST.load(Ordering::SeqCst)), WM_APP_REFRESH, WPARAM(0), LPARAM(0));
@@ -1392,7 +1484,7 @@ pub fn run() -> Result<()> {
         let _ = windows::Win32::System::Ole::OleInitialize(None);
 
         let _mutex = CreateMutexW(None, true, w!("Local\\TaskbaroqueSingleInstance"))?;
-        if GetLastError() == ERROR_ALREADY_EXISTS {
+        if GetLastError() == ERROR_ALREADY_EXISTS && !previous_is_exiting() {
             i18n::set("auto");
             util::message_box(if i18n::en() { "Taskbaroque is already running." } else { "Taskbaroque zaten çalışıyor." });
             return Ok(());
@@ -1433,13 +1525,12 @@ pub fn run() -> Result<()> {
         util::migrate_autostart();
         crate::integrations::heal();
         i18n::set("auto");
-        let cfg = match config::load() {
-            Ok(c) => c,
-            Err(e) => {
-                util::message_box(&e);
-                Config::default()
-            }
-        };
+        config::KEEP_LAST_GOOD.store(true, Ordering::Relaxed);
+        let (cfg, problem) = config::load_or_recover();
+        if let Some(e) = problem {
+            util::log_error(&e);
+            util::message_box_async(e);
+        }
         i18n::set(&cfg.general.language);
         let mut cfg = cfg;
         if let Some(p) = crate::bar::import_windows_pins(&cfg.bar.pinned, false) {
@@ -1503,6 +1594,7 @@ pub fn run() -> Result<()> {
             picker: None,
             bt_state,
             bt_alerted: Vec::new(),
+            closed: false,
         };
         app.refresh_wallpaper_accent();
         app.build();
@@ -1526,19 +1618,26 @@ pub fn run() -> Result<()> {
             DispatchMessageW(&msg);
         }
 
-        tray_icon(host, false);
         APP.with(|a| {
             if let Some(app) = a.borrow_mut().as_mut() {
-                app.tracker.save();
+                app.shutdown();
             }
         });
-        feeds::restore_windows_dnd();
-        crate::taskband::stop();
-        tray::stop();
         APP.with(|a| a.borrow_mut().take());
-        taskbar::restore();
+        // Kapanışı burada bitiriyoruz: normal çıkışta Windows, COM'u söktükten sonra iş parçacığı
+        // yerel nesneleri (ağ durumu, çizim fabrikaları…) bırakmaya çalışıyor ve combase.dll'de
+        // erişim ihlaliyle çöküyordu. Kaydedilmesi gereken her şey yukarıda kaydedildi.
+        let _ = windows::Win32::System::Threading::TerminateProcess(windows::Win32::System::Threading::GetCurrentProcess(), 0);
     }
     Ok(())
+}
+
+/// Kilidi tutan önceki kopya kapanmakta mı? Kapanırken takılan bir süreç (çıkış kodu
+/// belirlenmiş ama Windows henüz silememiş) yeni sürümün açılmasını engellememeli.
+fn previous_is_exiting() -> bool {
+    // Kilit var ama çalışan (kapanmakta olmayan) bir kopyanın penceresi yok
+    let any_host = unsafe { FindWindowW(w!("TaskbaroqueWnd"), w!("TaskbaroqueHost")) }.is_ok_and(|h| !h.is_invalid());
+    any_host && util::live_hosts().is_empty()
 }
 
 /// Klasör seçme penceresi.

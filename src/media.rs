@@ -36,7 +36,7 @@ pub enum MediaCmd {
 
 pub fn spawn(state: Arc<Mutex<MediaInfo>>, notify: isize) -> Sender<MediaCmd> {
     let (tx, rx) = channel::<MediaCmd>();
-    std::thread::spawn(move || {
+    crate::util::spawn_resilient("media", move || {
         unsafe {
             let _ = RoInitialize(RO_INIT_MULTITHREADED);
         }
@@ -52,10 +52,10 @@ pub fn spawn(state: Arc<Mutex<MediaInfo>>, notify: isize) -> Sender<MediaCmd> {
                 Err(RecvTimeoutError::Timeout) => {}
                 Err(RecvTimeoutError::Disconnected) => return,
             }
-            let prev = state.lock().unwrap().clone();
+            let prev = state.lock().unwrap_or_else(std::sync::PoisonError::into_inner).clone();
             let next = read(&manager, &prev).unwrap_or_default();
             if next != prev {
-                *state.lock().unwrap() = next;
+                *state.lock().unwrap_or_else(std::sync::PoisonError::into_inner) = next;
                 util::post_data_changed(notify);
             }
         }

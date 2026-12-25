@@ -124,7 +124,7 @@ static CACHE: Mutex<Option<HashMap<(String, String, u32), &'static [u8]>>> = Mut
 fn clip(theme: &str, kind: &str, volume: f32) -> &'static [u8] {
     let vol = (volume.clamp(0.0, 1.0) * 100.0).round() as u32;
     let key = (theme.to_string(), kind.to_string(), vol);
-    let mut cache = CACHE.lock().unwrap();
+    let mut cache = CACHE.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
     let map = cache.get_or_insert_with(HashMap::new);
     if let Some(b) = map.get(&key) {
         return b;

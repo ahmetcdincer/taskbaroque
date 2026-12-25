@@ -305,16 +305,12 @@ pub struct Config {
 /// macOS düzenindeki üst menü çubuğu (menubar.rs)
 #[derive(Deserialize, Clone, Debug, PartialEq)]
 #[serde(default)]
+#[derive(Default)]
 pub struct MenubarCfg {
     pub enabled: bool,
     pub seconds: bool,
 }
 
-impl Default for MenubarCfg {
-    fn default() -> Self {
-        MenubarCfg { enabled: false, seconds: false }
-    }
-}
 
 #[derive(Deserialize, Clone, Debug, PartialEq)]
 #[serde(default)]
@@ -847,6 +843,8 @@ pub struct BarCfg {
     pub monitors: String,
     pub windows_per_monitor: bool,
     pub hidden_apps: Vec<String>,
+    /// Görev çubuğu rozeti (okunmamış sayısı vb.) gösterilmeyen uygulamalar (exe adı)
+    pub no_badges: Vec<String>,
     pub pinned: Vec<String>,
     pub start_menu: String,
     /// macOS gibi büyütme: fare yaklaşınca simgeler ve komşuları büyür. Boşsa yalnızca dock'ta açık.
@@ -862,6 +860,7 @@ impl Default for BarCfg {
             monitors: "all".into(),
             windows_per_monitor: false,
             hidden_apps: Vec::new(),
+            no_badges: Vec::new(),
             pinned: Vec::new(),
             start_menu: "launcher".into(),
             magnify: None,
@@ -1085,13 +1084,48 @@ pub fn load() -> Result<Config, String> {
         std::fs::write(&p, default).map_err(|e| format!("{}: {e}", p.display()))?;
     }
     let text = std::fs::read_to_string(&p).map_err(|e| format!("{}: {e}", p.display()))?;
-    toml::from_str(&text).map_err(|e| {
+    let cfg = toml::from_str(&text).map_err(|e| {
         if crate::i18n::en() {
             format!("config.toml has an error:\n{e}")
         } else {
             format!("config.toml hatalı:\n{e}")
         }
-    })
+    })?;
+    // Sorunsuz okunan son hâli sakla: dosya sonradan bozulursa bununla açılırız. Yalnızca ana
+    // program yazar; aynı anda onlarca açılabilen hook süreçleri birbirinin yazımını bozmasın.
+    if KEEP_LAST_GOOD.load(std::sync::atomic::Ordering::Relaxed) {
+        let good = last_good_path();
+        if std::fs::read_to_string(&good).ok().as_deref() != Some(text.as_str()) {
+            let _ = crate::util::write_atomic(&good, &text);
+        }
+    }
+    Ok(cfg)
+}
+
+/// Ana program açılırken açılır (hook ve komut satırı modlarında kapalı).
+pub static KEEP_LAST_GOOD: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+fn last_good_path() -> PathBuf {
+    dir().join("config.last-good.toml")
+}
+
+/// Ayarları yükler; dosya bozuksa son sorunsuz hâline, o da yoksa varsayılanlara döner.
+/// Hiçbir durumda başarısız olmaz; ikinci değer kullanıcıya gösterilecek açıklamadır.
+pub fn load_or_recover() -> (Config, Option<String>) {
+    let e = match load() {
+        Ok(c) => return (c, None),
+        Err(e) => e,
+    };
+    let (c, note) = fallback(std::fs::read_to_string(last_good_path()).ok().as_deref(), crate::i18n::en());
+    (c, Some(format!("{e}\n\n{note}")))
+}
+
+fn fallback(last_good: Option<&str>, en: bool) -> (Config, &'static str) {
+    if let Some(c) = last_good.and_then(|t| toml::from_str::<Config>(t).ok()) {
+        return (c, if en { "Taskbaroque started with your last working settings." } else { "Taskbaroque son çalışan ayarlarınla açıldı." });
+    }
+    let default = if en { DEFAULT_CONFIG_EN } else { DEFAULT_CONFIG };
+    (toml::from_str(default).unwrap_or_default(), if en { "Taskbaroque started with default settings." } else { "Taskbaroque varsayılan ayarlarla açıldı." })
 }
 
 pub fn edit(f: impl FnOnce(&mut toml_edit::DocumentMut)) {
@@ -1099,7 +1133,7 @@ pub fn edit(f: impl FnOnce(&mut toml_edit::DocumentMut)) {
     let Ok(text) = std::fs::read_to_string(&p) else { return };
     let Ok(mut doc) = text.parse::<toml_edit::DocumentMut>() else { return };
     f(&mut doc);
-    let _ = std::fs::write(&p, doc.to_string());
+    let _ = crate::util::write_atomic(&p, doc.to_string());
 }
 
 fn edit_widget(index: usize, f: impl FnOnce(&mut toml_edit::Table)) {
@@ -1153,6 +1187,26 @@ pub fn hide_app(exe: &str) {
         }
         if let Some(a) = bar["hidden_apps"].as_array_mut() {
             if !a.iter().any(|v| v.as_str().is_some_and(|s| s.eq_ignore_ascii_case(exe))) {
+                a.push(exe);
+            }
+        }
+    });
+}
+
+/// Uygulamanın rozetini gizler ya da yeniden gösterir.
+pub fn toggle_badge(exe: &str) {
+    edit(|doc| {
+        if !doc.contains_key("bar") {
+            doc["bar"] = toml_edit::table();
+        }
+        let bar = &mut doc["bar"];
+        if bar.get("no_badges").and_then(|v| v.as_array()).is_none() {
+            bar["no_badges"] = toml_edit::value(toml_edit::Array::new());
+        }
+        if let Some(a) = bar["no_badges"].as_array_mut() {
+            let before = a.len();
+            a.retain(|v| !v.as_str().is_some_and(|s| s.eq_ignore_ascii_case(exe)));
+            if a.len() == before {
                 a.push(exe);
             }
         }
@@ -1308,6 +1362,10 @@ pub fn set_value(table: &str, key: &str, v: impl Into<toml_edit::Value>) {
     });
 }
 
+pub fn clear_muted_badges() {
+    set_value("bar", "no_badges", toml_edit::Array::new());
+}
+
 pub fn clear_hidden_apps() {
     set_value("bar", "hidden_apps", toml_edit::Array::new());
 }
@@ -1367,63 +1425,6 @@ pub fn save_locked(locked: bool) {
         }
         doc["general"]["locked"] = toml_edit::value(locked);
     });
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn default_config_and_presets_parse() {
-        let cfg: Config = toml::from_str(DEFAULT_CONFIG).expect("varsayılan config ayrıştırılmalı");
-        assert_eq!(cfg.theme.preset, "gece");
-        assert_eq!(cfg.widgets.len(), 4);
-        assert_eq!(cfg.panel, PanelCfg::default());
-        let en: Config = toml::from_str(DEFAULT_CONFIG_EN).expect("default config");
-        assert_eq!(en.panel, PanelCfg::default());
-        let presets = presets();
-        for k in PRESET_KEYS {
-            let p = presets.get(k).unwrap_or_else(|| panic!("{k} tanımlı değil"));
-            assert!(p.name.is_some(), "{k}");
-            let mut all: Vec<&String> = [&p.accent, &p.text, &p.text_dim, &p.background, &p.bar_background, &p.sheen, &p.edge]
-                .into_iter()
-                .flatten()
-                .collect();
-            for v in [&p.bar_gradient, &p.glows, &p.border, &p.start_colors].into_iter().flatten() {
-                all.extend(v);
-            }
-            for c in all {
-                assert!(Color::parse(c).is_some(), "{k}: {c}");
-            }
-        }
-        assert_eq!(presets.len(), PRESET_KEYS.len());
-        let mut cfg = cfg;
-        cfg.theme.preset = "neon".into();
-        let p = cfg.palette();
-        assert_eq!(p.border.len(), 2);
-        assert!(p.border_vertical && p.glow > 0.0);
-    }
-
-    #[test]
-    fn custom_theme_inherits_base_and_overrides() {
-        let cfg: Config = toml::from_str(
-            r##"
-            [theme]
-            preset = "benim"
-            radius = 3
-            [themes.benim]
-            name = "Benim"
-            base = "aydinlik"
-            accent = "#FF0000"
-            "##,
-        )
-        .unwrap();
-        let p = cfg.palette();
-        assert_eq!(p.accent, Color::parse("#FF0000").unwrap());
-        assert_eq!(p.text, Color::parse("#1B1B1F").unwrap());
-        assert_eq!(p.radius, 3.0);
-        assert_eq!(cfg.theme_list().last().unwrap().1, "Benim");
-    }
 }
 
 pub fn set_start_icon(src: Option<&std::path::Path>) {
@@ -1516,4 +1517,68 @@ pub fn set_weather_place(city: &str, lat: f64, lon: f64) {
 
 pub fn clear_ics() {
     set_value("calendar", "ics", toml_edit::Array::new());
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn default_config_and_presets_parse() {
+        // Bozuk ayar dosyası: son sorunsuz hâl, o da bozuksa varsayılanlar
+        let good = DEFAULT_CONFIG.replacen("\nheight = 44", "\nheight = 51", 1);
+        let (c, _) = super::fallback(Some(&good), false);
+        assert_eq!(c.bar.height, 51.0);
+        let (c, note) = super::fallback(Some("[[[bozuk"), false);
+        assert!(note.contains("varsayılan"));
+        assert!(!c.bar.pinned.is_empty() || c.bar.height > 0.0);
+        let cfg: Config = toml::from_str(DEFAULT_CONFIG).expect("varsayılan config ayrıştırılmalı");
+        assert_eq!(cfg.theme.preset, "gece");
+        assert_eq!(cfg.widgets.len(), 4);
+        assert_eq!(cfg.panel, PanelCfg::default());
+        let en: Config = toml::from_str(DEFAULT_CONFIG_EN).expect("default config");
+        assert_eq!(en.panel, PanelCfg::default());
+        let presets = presets();
+        for k in PRESET_KEYS {
+            let p = presets.get(k).unwrap_or_else(|| panic!("{k} tanımlı değil"));
+            assert!(p.name.is_some(), "{k}");
+            let mut all: Vec<&String> = [&p.accent, &p.text, &p.text_dim, &p.background, &p.bar_background, &p.sheen, &p.edge]
+                .into_iter()
+                .flatten()
+                .collect();
+            for v in [&p.bar_gradient, &p.glows, &p.border, &p.start_colors].into_iter().flatten() {
+                all.extend(v);
+            }
+            for c in all {
+                assert!(Color::parse(c).is_some(), "{k}: {c}");
+            }
+        }
+        assert_eq!(presets.len(), PRESET_KEYS.len());
+        let mut cfg = cfg;
+        cfg.theme.preset = "neon".into();
+        let p = cfg.palette();
+        assert_eq!(p.border.len(), 2);
+        assert!(p.border_vertical && p.glow > 0.0);
+    }
+
+    #[test]
+    fn custom_theme_inherits_base_and_overrides() {
+        let cfg: Config = toml::from_str(
+            r##"
+            [theme]
+            preset = "benim"
+            radius = 3
+            [themes.benim]
+            name = "Benim"
+            base = "aydinlik"
+            accent = "#FF0000"
+            "##,
+        )
+        .unwrap();
+        let p = cfg.palette();
+        assert_eq!(p.accent, Color::parse("#FF0000").unwrap());
+        assert_eq!(p.text, Color::parse("#1B1B1F").unwrap());
+        assert_eq!(p.radius, 3.0);
+        assert_eq!(cfg.theme_list().last().unwrap().1, "Benim");
+    }
 }

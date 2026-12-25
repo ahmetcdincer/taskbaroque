@@ -62,7 +62,7 @@ impl Tracker {
         for (k, v) in &self.secs {
             out.push_str(&format!("{k}\t{v}\n"));
         }
-        let _ = std::fs::write(path(), out);
+        let _ = crate::util::write_atomic(&path(), out);
     }
 
     pub fn tick(&mut self, playing: bool) {

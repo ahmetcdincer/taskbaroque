@@ -37,6 +37,11 @@ pub fn message_box(text: &str) {
     }
 }
 
+/// Uyarıyı ayrı bir iş parçacığında gösterir: çubuk, kutu kapatılana kadar donmaz.
+pub fn message_box_async(text: String) {
+    std::thread::spawn(move || message_box(&text));
+}
+
 pub struct Time {
     pub year: u16,
     pub month: u16,
@@ -60,7 +65,7 @@ pub fn fullscreen_busy() -> bool {
 
 pub fn days_in_month(year: u16, month: u16) -> u16 {
     match month {
-        2 if (year % 4 == 0 && year % 100 != 0) || year % 400 == 0 => 29,
+        2 if (year.is_multiple_of(4) && !year.is_multiple_of(100)) || year.is_multiple_of(400) => 29,
         2 => 28,
         4 | 6 | 9 | 11 => 30,
         _ => 31,
@@ -325,7 +330,12 @@ pub fn window_aumid(h: HWND) -> Option<String> {
         GetWindowThreadProcessId(h, Some(&mut pid));
     }
     pids.push(pid);
+    /// Panik korumalı giriş noktası; asıl iş `child_body`.
     unsafe extern "system" fn child(c: HWND, lp: LPARAM) -> BOOL {
+        crate::util::guard(|| unsafe { child_body(c, lp) }).unwrap_or(BOOL(1))
+    }
+
+    unsafe fn child_body(c: HWND, lp: LPARAM) -> BOOL {
         let v = &mut *(lp.0 as *mut Vec<u32>);
         let mut pid = 0u32;
         GetWindowThreadProcessId(c, Some(&mut pid));
@@ -352,3 +362,129 @@ fn pid_aumid(pid: u32) -> Option<String> {
     }
 }
 
+
+/// Hata günlüğüne bir satır ekler (`crash.log`, en fazla ~256 KB; büyürse baştan başlar).
+pub fn log_error(what: &str) {
+    use std::io::Write;
+    let path = crate::config::dir().join("crash.log");
+    let big = std::fs::metadata(&path).is_ok_and(|m| m.len() > 256 * 1024);
+    let file = if big { std::fs::File::create(&path) } else { std::fs::OpenOptions::new().create(true).append(true).open(&path) };
+    if let Ok(mut f) = file {
+        let t = unsafe { GetLocalTime() };
+        let _ = writeln!(
+            f,
+            "[{:04}-{:02}-{:02} {:02}:{:02}:{:02}] v{} {what}",
+            t.wYear,
+            t.wMonth,
+            t.wDay,
+            t.wHour,
+            t.wMinute,
+            t.wSecond,
+            env!("CARGO_PKG_VERSION")
+        );
+    }
+}
+
+/// Windows'tan çağrılan bir giriş noktasını (pencere yordamı, kanca…) panikten korur.
+/// `extern "system"` fonksiyonundan taşan panik programı anında kapatır ve görev çubuğu
+/// ortada kalmaz; burada yakalanır, günlüğe yazılır ve `None` döner, program çalışmaya devam eder.
+pub fn guard<R>(f: impl FnOnce() -> R) -> Option<R> {
+    std::panic::catch_unwind(std::panic::AssertUnwindSafe(f)).ok()
+}
+
+/// Dosyayı önce yanındaki geçici dosyaya yazar, sonra yerine taşır: yazım yarıda kalırsa
+/// (elektrik kesintisi, program kapanması) eski dosya bozulmadan kalır.
+pub fn write_atomic(path: &std::path::Path, data: impl AsRef<[u8]>) -> std::io::Result<()> {
+    let data = data.as_ref();
+    if let Some(d) = path.parent() {
+        let _ = std::fs::create_dir_all(d);
+    }
+    // Bağlantı (symlink) ise yerine dosya koyma: hedefine doğrudan yaz
+    if std::fs::symlink_metadata(path).is_ok_and(|m| m.file_type().is_symlink()) {
+        return std::fs::write(path, data);
+    }
+    let mut tmp = path.as_os_str().to_owned();
+    tmp.push(format!(".{}.tmp", std::process::id()));
+    let tmp = std::path::PathBuf::from(tmp);
+    std::fs::write(&tmp, data)?;
+    // Dosya o an başka bir programda açıksa (antivirüs, OneDrive, düzenleyici) taşıma başarısız
+    // olabilir: birkaç kez dene, olmazsa eskisi gibi doğrudan yaz (değişiklik kaybolmasın)
+    for i in 0..4 {
+        if std::fs::rename(&tmp, path).is_ok() {
+            return Ok(());
+        }
+        std::thread::sleep(std::time::Duration::from_millis(15 << i));
+    }
+    let _ = std::fs::remove_file(&tmp);
+    std::fs::write(path, data)
+}
+
+/// Çalışan Taskbaroque'ların gizli ana pencereleri. Kapanırken takılmış bir eski kopyanın
+/// penceresi (süreci çıkış kodunu almış) listeye girmez.
+pub fn live_hosts() -> Vec<HWND> {
+    const STILL_ACTIVE: u32 = 259;
+    let mut out = Vec::new();
+    unsafe {
+        let mut after = HWND::default();
+        while let Ok(h) = FindWindowExW(None, after, w!("TaskbaroqueWnd"), w!("TaskbaroqueHost")) {
+            if h.is_invalid() {
+                break;
+            }
+            after = h;
+            let mut pid = 0u32;
+            GetWindowThreadProcessId(h, Some(&mut pid));
+            let alive = match OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, false, pid) {
+                Ok(p) => {
+                    let mut code = STILL_ACTIVE;
+                    let ok = GetExitCodeProcess(p, &mut code).is_ok();
+                    let _ = CloseHandle(p);
+                    !ok || code == STILL_ACTIVE
+                }
+                Err(_) => true,
+            };
+            if alive {
+                out.push(h);
+            }
+        }
+    }
+    out
+}
+
+/// Kullanıcının son klavye/fare kullanımından bu yana geçen süre (sn).
+pub fn idle_secs() -> f32 {
+    use windows::Win32::System::SystemInformation::GetTickCount;
+    let mut li = LASTINPUTINFO { cbSize: std::mem::size_of::<LASTINPUTINFO>() as u32, dwTime: 0 };
+    unsafe {
+        if !GetLastInputInfo(&mut li).as_bool() {
+            return 0.0;
+        }
+        GetTickCount().wrapping_sub(li.dwTime) as f32 / 1000.0
+    }
+}
+
+/// Kimse ekrana bakmıyorken (2 dakikadır girdi yok) süs animasyonları saniyede bir kareye iner.
+pub fn throttle_ms(ms: u32) -> u32 {
+    if idle_secs() > 120.0 {
+        ms.max(1000)
+    } else {
+        ms
+    }
+}
+
+/// Uzun süre çalışan bir arka plan işini başlatır; iş panik atarsa (ör. beklenmedik ağ verisi)
+/// özellik sessizce ölmesin diye bekleyip yeniden başlatır (5 sn'den 60 sn'ye kadar artarak).
+/// İş normal biterse iş parçacığı da biter.
+pub fn spawn_resilient(name: &str, mut f: impl FnMut() + Send + 'static) {
+    let label = name.to_string();
+    let _ = std::thread::Builder::new().name(label.clone()).spawn(move || {
+        let mut wait = 5;
+        loop {
+            if guard(&mut f).is_some() {
+                return;
+            }
+            log_error(&format!("{label} yeniden başlatılıyor ({wait} sn sonra)"));
+            std::thread::sleep(std::time::Duration::from_secs(wait));
+            wait = (wait * 2).min(60);
+        }
+    });
+}

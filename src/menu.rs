@@ -333,7 +333,12 @@ fn on_click(st: &mut State, li: usize, lp: LPARAM, right: bool) {
     }
 }
 
+/// Panik korumalı giriş noktası; asıl iş `wndproc_body`.
 unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> LRESULT {
+    crate::util::guard(|| unsafe { wndproc_body(hwnd, msg, wp, lp) }).unwrap_or_else(|| DefWindowProcW(hwnd, msg, wp, lp))
+}
+
+unsafe fn wndproc_body(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> LRESULT {
     match msg {
         WM_MOUSEMOVE => with_state(|st| {
             if let Some(li) = level_of(st, hwnd) {
@@ -363,8 +368,8 @@ unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) 
                 return LRESULT(MA_NOACTIVATE as isize);
             }
         }
-        WM_ACTIVATE => {
-            if (wp.0 & 0xFFFF) as u32 == WA_INACTIVE {
+        WM_ACTIVATE
+            if (wp.0 & 0xFFFF) as u32 == WA_INACTIVE => {
                 let other = HWND(lp.0 as _);
                 with_state(|st| {
                     if level_of(st, hwnd) == Some(0) && level_of(st, other).is_none() {
@@ -372,7 +377,6 @@ unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) 
                     }
                 });
             }
-        }
         _ => {}
     }
     DefWindowProcW(hwnd, msg, wp, lp)

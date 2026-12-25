@@ -48,7 +48,7 @@ pub fn preload() {
             let _ = CoInitializeEx(None, COINIT_APARTMENTTHREADED);
         }
         let list = enumerate();
-        *APPS.lock().unwrap() = Some(Arc::new(list));
+        *APPS.lock().unwrap_or_else(std::sync::PoisonError::into_inner) = Some(Arc::new(list));
     });
 }
 
@@ -193,8 +193,8 @@ impl Launcher {
     }
 
     fn filter(&mut self) {
-        let apps = APPS.lock().unwrap().clone().unwrap_or_default();
-        let q = self.query.trim().to_lowercase();
+        let apps = APPS.lock().unwrap_or_else(std::sync::PoisonError::into_inner).clone().unwrap_or_default();
+        let q = fold(self.query.trim());
         self.shown = if q.is_empty() && self.all {
             apps.iter().cloned().collect()
         } else if q.is_empty() {
@@ -210,7 +210,7 @@ impl Launcher {
             let mut v: Vec<(u32, AppEntry)> = apps
                 .iter()
                 .filter_map(|a| {
-                    let n = a.name.to_lowercase();
+                    let n = fold(&a.name);
                     let words_start = n.split(|c: char| !c.is_alphanumeric()).any(|w| w.starts_with(&q));
                     let score = if n.starts_with(&q) {
                         0
@@ -258,7 +258,7 @@ impl Launcher {
         }
         *self.counts.entry(a.id).or_insert(0) += 1;
         if let Ok(t) = serde_json::to_string(&self.counts) {
-            let _ = std::fs::write(counts_path(), t);
+            let _ = crate::util::write_atomic(&counts_path(), t);
         }
         true
     }
@@ -619,4 +619,21 @@ fn lp_client(h: HWND) -> LPARAM {
         let _ = ScreenToClient(h, &mut c);
     }
     LPARAM(((c.y as u16 as isize) << 16) | c.x as u16 as isize)
+}
+
+/// Aramada büyük/küçük harf ve Türkçe i farkını yok sayar: "İ" küçültülünce gelen birleşik nokta
+/// atılır, "ı" da "i" sayılır ("istanbul" yazınca "İstanbul" ve "Işık" yazınca "ışık" bulunur).
+fn fold(s: &str) -> String {
+    s.to_lowercase().chars().filter(|c| *c != '\u{307}').map(|c| if c == 'ı' { 'i' } else { c }).collect()
+}
+
+#[cfg(test)]
+mod tests {
+    #[test]
+    fn turkish_search_folding() {
+        use super::fold;
+        assert!(fold("İstanbul Kart").starts_with(&fold("istanbul")));
+        assert!(fold("Işık").contains(&fold("isik")) || fold("Işık") == fold("ışık"));
+        assert_eq!(fold("WORD"), "word");
+    }
 }

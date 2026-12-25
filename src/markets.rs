@@ -195,10 +195,10 @@ fn fetch(items: &[Item]) -> Option<Vec<Quote>> {
 
 /// Arka planda her 5 dakikada bir günceller; `stop` true olunca biter.
 pub fn spawn(items: Vec<Item>, state: Arc<Mutex<Data>>, stop: Arc<AtomicBool>, notify: isize) {
-    std::thread::spawn(move || loop {
+    crate::util::spawn_resilient("markets", move || loop {
         let res = fetch(&items);
         {
-            let mut d = state.lock().unwrap();
+            let mut d = state.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
             match res {
                 Some(q) => {
                     let t = crate::util::now();

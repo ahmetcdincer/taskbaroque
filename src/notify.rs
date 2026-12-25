@@ -274,6 +274,8 @@ fn ask_and_wait(v: &serde_json::Value, target: isize, chain: &[(u32, String)], w
         let mut decision = 0usize;
         if sent {
             SetTimer(hwnd, 1, (wait_secs * 1000) as u32, None);
+            // Taskbaroque bu arada kapanır ya da çökerse dakikalarca bekleme: soru terminale düşsün
+            SetTimer(hwnd, 2, 1500, None);
             let mut msg = MSG::default();
             while GetMessageW(&mut msg, None, 0, 0).as_bool() {
                 if msg.message == WM_ASK_REPLY {
@@ -281,6 +283,9 @@ fn ask_and_wait(v: &serde_json::Value, target: isize, chain: &[(u32, String)], w
                     break;
                 }
                 if msg.message == WM_TIMER {
+                    if msg.wParam.0 == 2 && !crate::util::live_hosts().is_empty() {
+                        continue;
+                    }
                     break;
                 }
                 DispatchMessageW(&msg);
@@ -310,14 +315,14 @@ pub fn send(n: &Notice) -> bool {
 }
 
 fn send_raw(kind: usize, data: &[u8], timeout_ms: u32) -> bool {
-    unsafe {
-        let Ok(host) = FindWindowW(w!("TaskbaroqueWnd"), w!("TaskbaroqueHost")) else { return false };
-        let cds = COPYDATASTRUCT { dwData: kind, cbData: data.len() as u32, lpData: data.as_ptr() as _ };
+    let cds = COPYDATASTRUCT { dwData: kind, cbData: data.len() as u32, lpData: data.as_ptr() as _ };
+    // Takılmış eski bir kopya varsa onu atla; ilk kabul eden pencere yeter
+    crate::util::live_hosts().into_iter().any(|host| unsafe {
         let mut res = 0usize;
         let ok = SendMessageTimeoutW(host, WM_COPYDATA, WPARAM(0), LPARAM(&cds as *const _ as isize), SMTO_ABORTIFHUNG, timeout_ms, Some(&mut res));
         // Uygulama mesajı tanıyıp işlediyse 1 döner (eski sürümler onay isteğini tanımaz)
         ok.0 != 0 && res != 0
-    }
+    })
 }
 
 /// Bu sürecin üst süreçleri (en yakından uzağa): (pid, küçük harf exe adı).
@@ -373,7 +378,12 @@ fn first_window(chain: &[(u32, String)]) -> isize {
 }
 
 fn main_window(pid: u32) -> isize {
+    /// Panik korumalı giriş noktası; asıl iş `each_body`.
     unsafe extern "system" fn each(h: HWND, lp: LPARAM) -> BOOL {
+        crate::util::guard(|| unsafe { each_body(h, lp) }).unwrap_or(BOOL(1))
+    }
+
+    unsafe fn each_body(h: HWND, lp: LPARAM) -> BOOL {
         let st = &mut *(lp.0 as *mut (u32, isize));
         let mut p = 0u32;
         GetWindowThreadProcessId(h, Some(&mut p));

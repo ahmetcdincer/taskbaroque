@@ -51,6 +51,8 @@ Kaldırmak için **Ayarlar → Uygulamalar** bölümünden Taskbaroque'u seç. A
 - **Sıralama.** Simgeleri sürükleyerek yerlerini değiştirebilirsin. Yeni açılan uygulamalar sağa eklenir, senin sıran korunur.
 - **Sağ tık menüsü.** Uygulamanın kendi seçenekleri, son kullanılan dosyalar, Görev Yöneticisi, sabitleme ve gizleme bir arada.
 - **Dikkat isteyen uygulamalar.** Bildirim gönderen bir uygulamanın simgesi turuncu yanar.
+- **Rozetler.** Uygulamaların okunmamış sayısı rozetleri (Discord, Telegram, Outlook…) simgenin köşesinde görünür. Uygulamaya geçince rozet görüldü sayılır. İstemediğin uygulamanın rozetini sağ tık → "Rozeti gösterme" ile kapatabilirsin.
+- **İlerleme çubuğu.** İndirmeler, dosya kopyalama ve kurulumlar düğmenin altında ince bir çubukla ilerler; duraklatılınca sarı, hata olunca kırmızı olur.
 - **Bildirim alanı.** Tepsi simgeleri ve gizli simgeler paneli. Tek ve çift tıklama Windows'taki gibi çalışır.
 - **Sağ blok.** Hava durumu, CPU ve RAM, pil, saat ve sanal masaüstü noktaları.
 - **Kendi başlatıcın.** Başlat düğmesi, Windows menüsü yerine Taskbaroque başlatıcısını açabilir: arama, uygulamalar, tüm uygulamalar listesi ve güç düğmeleri. Başlat simgesini kendi görselinle değiştirebilirsin.
@@ -267,6 +269,8 @@ Arayüz Türkçe ve İngilizce dillerini destekler.
 
 - **Windows görev çubuğu geri gelmedi:** Uygulama zorla kapatıldıysa `taskbaroque.exe --restore` komutunu çalıştır.
 - **Bir tepsi simgesi açılmıyor:** Bazı uygulamalar yalnızca çift tıklamayla açılır; simgeye çift tıkla.
+- **Ayar dosyası bozuldu:** Taskbaroque son sorunsuz ayarlarınla (`config.last-good.toml`) açılır ve seni uyarır; `config.toml`'u düzeltince değişiklikler hemen uygulanır.
+- **Bir hata bildirmek istiyorum:** `%APPDATA%\Taskbaroque\crash.log` dosyasını hata kaydına ekle; program içindeki hatalar buraya tarihleriyle yazılır.
 
 ## Kaynaktan derleme
 

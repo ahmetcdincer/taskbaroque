@@ -440,7 +440,12 @@ fn read_promoted() -> HashMap<String, bool> {
     map
 }
 
+/// Panik korumalı giriş noktası; asıl iş `wndproc_body`.
 unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> LRESULT {
+    crate::util::guard(|| unsafe { wndproc_body(hwnd, msg, wp, lp) }).unwrap_or_else(|| DefWindowProcW(hwnd, msg, wp, lp))
+}
+
+unsafe fn wndproc_body(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> LRESULT {
     if msg != WM_COPYDATA || lp.0 == 0 {
         return DefWindowProcW(hwnd, msg, wp, lp);
     }

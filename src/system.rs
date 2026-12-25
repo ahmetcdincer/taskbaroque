@@ -162,7 +162,7 @@ fn radios_state() -> &'static Arc<Mutex<Radios>> {
     S.get_or_init(|| {
         let s = Arc::new(Mutex::new(Radios::default()));
         let bg = s.clone();
-        std::thread::spawn(move || {
+        crate::util::spawn_resilient("radios", move || {
             unsafe {
                 let _ = windows::Win32::System::WinRT::RoInitialize(windows::Win32::System::WinRT::RO_INIT_MULTITHREADED);
             }
@@ -179,7 +179,7 @@ fn radios_state() -> &'static Arc<Mutex<Radios>> {
                         }
                     }
                 }
-                *bg.lock().unwrap() = r;
+                *bg.lock().unwrap_or_else(std::sync::PoisonError::into_inner) = r;
                 std::thread::sleep(Duration::from_secs(4));
             }
         });
@@ -188,12 +188,12 @@ fn radios_state() -> &'static Arc<Mutex<Radios>> {
 }
 
 pub fn radios() -> Radios {
-    *radios_state().lock().unwrap()
+    *radios_state().lock().unwrap_or_else(std::sync::PoisonError::into_inner)
 }
 
 pub fn toggle_radio(bluetooth: bool) {
     let state = radios_state().clone();
-    std::thread::spawn(move || {
+    crate::util::spawn_resilient("system", move || {
         unsafe {
             let _ = windows::Win32::System::WinRT::RoInitialize(windows::Win32::System::WinRT::RO_INIT_MULTITHREADED);
         }
@@ -204,7 +204,7 @@ pub fn toggle_radio(bluetooth: bool) {
                 let on = radio.State().map(|s| s == RadioState::On).unwrap_or(false);
                 let next = if on { RadioState::Off } else { RadioState::On };
                 if radio.SetStateAsync(next).and_then(|op| op.get()).is_ok() {
-                    let mut s = state.lock().unwrap();
+                    let mut s = state.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
                     if bluetooth {
                         s.bluetooth = Some(!on);
                     } else {
@@ -276,7 +276,7 @@ pub fn lock() {
 
 /// Pencereler kapanıp ekrandan çekilsin diye biraz bekleyip ekran alıntısını başlatır.
 pub fn screenshot_after(ms: u64) {
-    std::thread::spawn(move || {
+    crate::util::spawn_resilient("system2", move || {
         std::thread::sleep(std::time::Duration::from_millis(ms));
         screenshot();
     });
@@ -589,7 +589,7 @@ fn sessions() -> Vec<(String, String, ISimpleAudioVolume)> {
 pub fn app_volumes() -> Vec<AppVolume> {
     let mut out: Vec<AppVolume> = Vec::new();
     for (key, path, sv) in sessions() {
-        let (vol, muted) = unsafe { (sv.GetMasterVolume().unwrap_or(1.0), sv.GetMute().map_or(false, |m| m.as_bool())) };
+        let (vol, muted) = unsafe { (sv.GetMasterVolume().unwrap_or(1.0), sv.GetMute().is_ok_and(|m| m.as_bool())) };
         if let Some(a) = out.iter_mut().find(|a| a.key == key) {
             a.muted &= muted;
             continue;

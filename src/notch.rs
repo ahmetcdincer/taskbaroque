@@ -1973,24 +1973,6 @@ fn draw_calendar(s: &Surface, r: Rect, t: &util::Time, accent: Color, on_accent:
     }
 }
 
-#[cfg(test)]
-mod tests {
-    #[test]
-    #[ignore = "ses aygıtı gerektirir"]
-    fn audio_peak_live() {
-        unsafe {
-            let _ = windows::Win32::System::Com::CoInitializeEx(None, windows::Win32::System::Com::COINIT_APARTMENTTHREADED);
-        }
-        let ms = super::audio_meters();
-        println!("aygıt sayısı: {}", ms.len());
-        for _ in 0..10 {
-            let v: Vec<_> = ms.iter().map(|m| unsafe { m.GetPeakValue() }).collect();
-            println!("peak = {v:?}");
-            std::thread::sleep(std::time::Duration::from_millis(100));
-        }
-    }
-}
-
 fn spring(pos: &mut f32, vel: &mut f32, target: f32, dt: f32) {
     let k = if target > 0.5 { 150.0 } else { 190.0 };
     let damp = 2.0 * f32::sqrt(k) * if target > 0.5 { 0.74 } else { 1.0 };
@@ -2016,7 +1998,7 @@ fn vsync(hwnd: HWND, on: bool) {
     VSYNC_HWND.store(hwnd.0 as isize, Ordering::SeqCst);
     VSYNC_ON.store(on, Ordering::SeqCst);
     VSYNC_THREAD.call_once(|| {
-        std::thread::spawn(|| loop {
+        crate::util::spawn_resilient("audio", || loop {
             if !VSYNC_ON.load(Ordering::SeqCst) {
                 std::thread::sleep(Duration::from_millis(15));
                 continue;
@@ -2214,5 +2196,23 @@ fn draw_history(s: &Surface, ctx: &Ctx, area: Rect, ea: f32, hover: Option<Btn>,
         let t = if ago == 0 { tr("şimdi").to_string() } else if i18n::en() { format!("{ago} min ago") } else { format!("{ago} dk önce") };
         s.text(&t, Rect::new(r.x + r.w - 84.0, r.y, 78.0, row), 11.0, 500, dim.alpha(ea), Align::Right);
         buttons.push((r, Btn::Hist(i)));
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    #[test]
+    #[ignore = "ses aygıtı gerektirir"]
+    fn audio_peak_live() {
+        unsafe {
+            let _ = windows::Win32::System::Com::CoInitializeEx(None, windows::Win32::System::Com::COINIT_APARTMENTTHREADED);
+        }
+        let ms = super::audio_meters();
+        println!("aygıt sayısı: {}", ms.len());
+        for _ in 0..10 {
+            let v: Vec<_> = ms.iter().map(|m| unsafe { m.GetPeakValue() }).collect();
+            println!("peak = {v:?}");
+            std::thread::sleep(std::time::Duration::from_millis(100));
+        }
     }
 }

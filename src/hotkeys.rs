@@ -80,7 +80,12 @@ fn mask_start_menu() {
     }
 }
 
+/// Panik korumalı giriş noktası; asıl iş `keyboard_body`.
 unsafe extern "system" fn keyboard(code: i32, wp: WPARAM, lp: LPARAM) -> LRESULT {
+    crate::util::guard(|| unsafe { keyboard_body(code, wp, lp) }).unwrap_or_else(|| CallNextHookEx(None, code, wp, lp))
+}
+
+unsafe fn keyboard_body(code: i32, wp: WPARAM, lp: LPARAM) -> LRESULT {
     if code == HC_ACTION as i32 {
         let k = &*(lp.0 as *const KBDLLHOOKSTRUCT);
         let down = matches!(wp.0 as u32, WM_KEYDOWN | WM_SYSKEYDOWN);
@@ -121,7 +126,12 @@ unsafe extern "system" fn keyboard(code: i32, wp: WPARAM, lp: LPARAM) -> LRESULT
     CallNextHookEx(None, code, wp, lp)
 }
 
+/// Panik korumalı giriş noktası; asıl iş `mouse_proc_body`.
 unsafe extern "system" fn mouse_proc(code: i32, wp: WPARAM, lp: LPARAM) -> LRESULT {
+    crate::util::guard(|| unsafe { mouse_proc_body(code, wp, lp) }).unwrap_or_else(|| CallNextHookEx(None, code, wp, lp))
+}
+
+unsafe fn mouse_proc_body(code: i32, wp: WPARAM, lp: LPARAM) -> LRESULT {
     if code == HC_ACTION as i32 && PICKING.load(Ordering::SeqCst) {
         match wp.0 as u32 {
             WM_LBUTTONDOWN => {

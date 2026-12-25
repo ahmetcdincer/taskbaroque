@@ -1697,6 +1697,73 @@ fn self_hit(foes: &[Actor], x: f32) -> Option<usize> {
 
 #[cfg(test)]
 mod tests {
+    use crate::gfx::{Rect, Surface};
+    use std::time::{Duration, Instant};
+
+    /// GDI/USER nesnesi ve tutamaç sayısı (sızıntı ölçümü)
+    pub(crate) fn resources() -> (u32, u32, u32) {
+        use windows::Win32::System::Threading::{GetCurrentProcess, GetGuiResources, GetProcessHandleCount, GR_GDIOBJECTS, GR_USEROBJECTS};
+        unsafe {
+            let p = GetCurrentProcess();
+            let mut handles = 0u32;
+            let _ = GetProcessHandleCount(p, &mut handles);
+            (GetGuiResources(p, GR_GDIOBJECTS), GetGuiResources(p, GR_USEROBJECTS), handles)
+        }
+    }
+
+    /// Her manzara; dar, geniş ve çok geniş ekranlarda, üç ölçekte, farklı panel dizilişleriyle
+    /// (ortada çubuk, solda çubuk, tüm genişlik, çok dar boşluklar) uzun süre çizilir: panik
+    /// olmamalı, çizim nesneleri ve tutamaçlar birikmemeli.
+    #[test]
+    #[ignore = "yavaş (~2 dk): cargo test -- --ignored"]
+    fn scenes_draw_everywhere_without_leaks() {
+        unsafe {
+            let _ = windows::Win32::System::Com::CoInitializeEx(None, windows::Win32::System::Com::COINIT_APARTMENTTHREADED);
+        }
+        let _ = crate::gfx::init();
+        let cfg: crate::config::Config = toml::from_str(crate::config::DEFAULT_CONFIG).unwrap();
+        let sys = crate::sysinfo::SysInfo::default();
+        let media = crate::media::MediaInfo::default();
+        let feeds = crate::feeds::Feeds::default();
+        let run = |w: f32, scale: f32, hour: u16, frames: usize| {
+            let ctx = crate::app::Ctx { cfg: &cfg, pal: cfg.palette(), sys: &sys, media: &media, weather: None, now: crate::util::Time { hour, ..crate::util::now() }, feeds: &feeds };
+            let h = 96.0;
+            let layouts: [Vec<Rect>; 5] = [
+                vec![Rect::new(w * 0.3, 52.0, w * 0.4, 44.0)],
+                vec![Rect::new(0.0, 52.0, 300.0, 44.0)],
+                vec![Rect::new(0.0, 52.0, w, 44.0)],
+                vec![Rect::new(10.0, 52.0, w * 0.45, 44.0), Rect::new(w * 0.45 + 16.0, 52.0, w * 0.55 - 26.0, 44.0)],
+                vec![Rect::new(200.0, 20.0, 120.0, 76.0), Rect::new(330.0, 52.0, 120.0, 44.0), Rect::new(w - 400.0, 52.0, 380.0, 44.0)],
+            ];
+            let s = Surface::new(w, h, scale, "Segoe UI Variable Text").unwrap();
+            for (key, _) in super::SCENES {
+                let art = super::SceneArt::load(&s, key).unwrap_or_else(|| panic!("{key} yüklenemedi"));
+                for (li, panels) in layouts.iter().enumerate() {
+                    let mut show = super::Show::new(true, 7 + li as u32);
+                    for f in 0..frames {
+                        // Zamanı ileri sar: her kare 0,1 sn (bekleme süreleri de geçsin)
+                        show.last = Instant::now() - Duration::from_millis(100);
+                        show.wait_until = Instant::now();
+                        s.begin();
+                        super::draw_scene(&s, &art, &mut show, panels, 6.0, w, h, &ctx, (f % 7) as i32);
+                        s.end();
+                    }
+                }
+            }
+        };
+        // Isınma: önbellekler, yazı tipleri dolsun
+        run(1280.0, 1.0, 12, 20);
+        let before = resources();
+        for (w, scale, hour) in [(800.0, 1.0, 12), (1920.0, 1.5, 23), (3840.0, 2.0, 3), (1280.0, 1.25, 8)] {
+            run(w, scale, hour, 120);
+        }
+        run(1280.0, 1.0, 12, 20);
+        let after = resources();
+        assert!(after.0 <= before.0 + 8, "GDI nesneleri arttı: {before:?} → {after:?}");
+        assert!(after.1 <= before.1 + 8, "USER nesneleri arttı: {before:?} → {after:?}");
+        assert!(after.2 <= before.2 + 30, "tutamaçlar arttı: {before:?} → {after:?}");
+    }
+
     #[test]
     fn embedded_scenes_parse() {
         for (k, _) in super::SCENES {

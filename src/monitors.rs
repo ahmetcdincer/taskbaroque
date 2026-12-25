@@ -11,7 +11,12 @@ pub struct Monitor {
     pub primary: bool,
 }
 
+/// Panik korumalı giriş noktası; asıl iş `enum_proc_body`.
 unsafe extern "system" fn enum_proc(hmon: HMONITOR, _dc: HDC, _r: *mut RECT, lp: LPARAM) -> BOOL {
+    crate::util::guard(|| unsafe { enum_proc_body(hmon, _dc, _r, lp) }).unwrap_or(BOOL(1))
+}
+
+unsafe fn enum_proc_body(hmon: HMONITOR, _dc: HDC, _r: *mut RECT, lp: LPARAM) -> BOOL {
     let v = &mut *(lp.0 as *mut Vec<Monitor>);
     let mut mi = MONITORINFO { cbSize: std::mem::size_of::<MONITORINFO>() as u32, ..Default::default() };
     if GetMonitorInfoW(hmon, &mut mi).as_bool() {

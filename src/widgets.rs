@@ -361,7 +361,7 @@ impl Widget {
             }
             Kind::Notes => (&self.note, &self.edit, self.scroll.to_bits()).hash(&mut hs),
             Kind::Todo => (&self.todos, &self.edit, self.scroll.to_bits(), self.hover).hash(&mut hs),
-            Kind::Markets => return format!("{:?}", self.market.as_ref().map(|m| m.0.lock().unwrap().clone())),
+            Kind::Markets => return format!("{:?}", self.market.as_ref().map(|m| m.0.lock().unwrap_or_else(std::sync::PoisonError::into_inner).clone())),
             Kind::Photo => (self.photo_slot(ctx), self.photo_skip, self.photos.len(), self.photo.as_ref().map(|p| p.0)).hash(&mut hs),
             Kind::Github => {
                 let d = &ctx.feeds.data;
@@ -438,7 +438,7 @@ impl Widget {
             Kind::Notes => self.draw_notes(s, ctx, radius),
             Kind::Todo => self.draw_todo(s, ctx),
             Kind::Markets => {
-                let data = self.market.as_ref().map(|m| m.0.lock().unwrap().clone()).unwrap_or_default();
+                let data = self.market.as_ref().map(|m| m.0.lock().unwrap_or_else(std::sync::PoisonError::into_inner).clone()).unwrap_or_default();
                 draw_markets(s, ctx, self.w, &data);
                 vec![]
             }

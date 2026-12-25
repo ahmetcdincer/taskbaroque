@@ -78,6 +78,8 @@ fn english(s: &str) -> Option<&'static str> {
         "Yeni pencere" => "New window",
         "Dosya konumunu aç" => "Open file location",
         "Görev çubuğunda gösterme" => "Hide from taskbar",
+        "Rozeti gösterme" => "Hide badge",
+        "Rozeti göster" => "Show badge",
         "Geri yükle" => "Restore",
         "Simge durumuna küçült" => "Minimize",
         "Ekranı kapla" => "Maximize",

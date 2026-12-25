@@ -76,6 +76,8 @@ pub struct Bar {
     appbar: bool,
     only_this_monitor: bool,
     hidden: Vec<String>,
+    /// Rozeti gösterilmeyen uygulamalar (küçük harf exe adı)
+    no_badge: Vec<String>,
     pinned: Vec<String>,
     launcher: bool,
     full: bool,
@@ -168,6 +170,7 @@ impl Bar {
             appbar,
             only_this_monitor,
             hidden: bc.hidden_apps.iter().map(|s| s.to_lowercase()).collect(),
+            no_badge: bc.no_badges.iter().map(|s| s.to_lowercase()).collect(),
             pinned: bc.pinned.clone(),
             launcher: bc.start_menu != "windows",
             full: false,
@@ -330,7 +333,7 @@ impl Bar {
             for (_, _, h) in new {
                 match rank(h) {
                     Some(r) => {
-                        let pos = o.iter().position(|w| rank(*w).map_or(true, |rw| rw > r)).unwrap_or(o.len());
+                        let pos = o.iter().position(|w| rank(*w).is_none_or(|rw| rw > r)).unwrap_or(o.len());
                         o.insert(pos, h);
                     }
                     None => o.push(h),
@@ -419,7 +422,7 @@ impl Bar {
         format!(
             "{:?}|{}|{}|{}|{:x}|{:?}|{:?}|{}:{}:{}.{}|{:.0}/{:.0}|{}{}{}|{:?}|{}",
             ctx.feeds.desktops,
-            FLASH.with(|f| f.borrow().len()),
+            FLASH.with(|f| f.borrow().len()) as u32 * 100_000 + crate::taskband::generation() % 100_000,
             wins.join(","),
             tray::generation(),
             fg.0 as isize,
@@ -472,7 +475,7 @@ impl Bar {
             };
             match timer {
                 Some(ms) => {
-                    SetTimer(self.hwnd, TIMER_CAR, ms, None);
+                    SetTimer(self.hwnd, TIMER_CAR, util::throttle_ms(ms), None);
                 }
                 None => {
                     let _ = KillTimer(self.hwnd, TIMER_CAR);
@@ -533,7 +536,14 @@ impl Bar {
         let mut badges = std::mem::take(&mut self.badges);
         badges.retain(|id, _| self.groups.iter().any(|g| g.id == *id));
         for g in &self.groups {
-            match g.wins.iter().find_map(|h| crate::taskband::overlay(*h)) {
+            let overlay = g.wins.iter().find_map(|h| crate::taskband::overlay(*h)).filter(|_| {
+                // Kullanıcı bu uygulamanın rozetini kapattıysa gösterme (yalnızca rozet varken bakılır)
+                self.no_badge.is_empty()
+                    || !util::process_path(g.wins[0])
+                        .and_then(|p| std::path::Path::new(&p).file_name().map(|n| n.to_string_lossy().to_lowercase()))
+                        .is_some_and(|n| self.no_badge.contains(&n))
+            });
+            match overlay {
                 Some(icon) => {
                     if badges.get(&g.id).map(|b| b.0) != Some(icon.0 as isize) {
                         badges.insert(g.id, (icon.0 as isize, self.surf.bitmap_from_icon_px(icon, badge_px)));
@@ -929,6 +939,21 @@ impl Bar {
             if let Some(Some(b)) = self.badges.get(&g.id).map(|b| b.1.as_ref()) {
                 let bs = icon * 0.55;
                 s.icon(b, Rect::new(ir.x + icon - bs + bs * 0.2, ir.y + icon - bs + bs * 0.15, bs, bs));
+            }
+            // İlerleme (indirme, kopyalama…): düğmenin altında ince çubuk, Windows'taki renklerle
+            if let Some(pr) = g.wins.iter().find_map(|h| crate::taskband::progress(*h)) {
+                use crate::taskband::Progress;
+                let (frac, c) = match pr {
+                    Progress::Normal(f) => (f, Color::rgba(64, 196, 99, 255)),
+                    Progress::Paused(f) => (f, Color::rgba(240, 184, 40, 255)),
+                    Progress::Error(f) => (f, Color::rgba(232, 72, 72, 255)),
+                    Progress::Indeterminate => (1.0, Color::rgba(64, 196, 99, 140)),
+                };
+                let track = Rect::new(tr.x + 5.0, tr.y + ms - 5.0, ms - 10.0, 3.0);
+                s.fill_round(track, 1.5, pal.text.alpha(0.18));
+                if frac > 0.0 {
+                    s.fill_round(Rect::new(track.x, track.y, (track.w * frac).max(3.0), track.h), 1.5, c);
+                }
             }
             let minimized = g.wins.iter().all(|h| unsafe { IsIconic(*h).as_bool() });
             // Etkin uygulama değişince işaret yumuşakça büyüyüp renk değiştirir
@@ -1712,15 +1737,35 @@ fn saved_order() -> Vec<String> {
     })
 }
 
+/// Sürüm klasörü adı mı: `app-1.0.9266`, `phoenix-2.0.101321` gibi (Squirrel kurulumları).
+/// Yalnızca bilinen önekler: `python-3.11` ile `pypy-7.3` gibi farklı programlar birleşmesin.
+fn is_version_name(n: &str) -> bool {
+    let Some((pre, ver)) = n.split_once('-') else { return false };
+    matches!(pre, "app" | "phoenix")
+        && ver.contains('.')
+        && ver.starts_with(|c: char| c.is_ascii_digit())
+        && ver.chars().all(|c| c.is_ascii_digit() || c == '.')
+}
+
+/// Yoldaki sürüm klasörünün konumu: (önündeki `\`, arkasındaki `\`).
 fn version_dir(lower: &str) -> Option<(usize, usize)> {
-    let i = lower.find("\\app-")?;
-    let j = lower[i + 5..].find('\\')? + i + 5;
-    lower[i + 5..j].chars().all(|c| c.is_ascii_digit() || c == '.').then_some((i, j))
+    let mut start = 0;
+    while let Some(k) = lower[start..].find('\\') {
+        let i = start + k;
+        let j = lower[i + 1..].find('\\')? + i + 1;
+        if is_version_name(&lower[i + 1..j]) {
+            return Some((i, j));
+        }
+        start = j;
+    }
+    None
 }
 
 pub fn app_key(p: &str) -> String {
     let lower = p.to_lowercase();
     match version_dir(&lower) {
+        // Uygulama güncellenip sürüm klasörü (hatta adı: Discord'un app- → phoenix-) değişse de aynı
+        // uygulama. Biçim eskisiyle aynı kalır: ekran süresi ve simge sırası kayıtları eşleşmeye devam eder.
         Some((i, j)) => format!("{}\\app-*{}", &lower[..i], &lower[j..]),
         None => lower,
     }
@@ -1738,15 +1783,17 @@ pub fn resolve_app(p: &str) -> String {
     if std::path::Path::new(p).exists() {
         return p.to_string();
     }
-    let Some((i, j)) = version_dir(&p.to_lowercase()) else { return p.to_string() };
+    // ASCII küçük harf: bayt uzunlukları değişmez, konumlar asıl yolda da geçerli kalır
+    // (`to_lowercase` "İ" gibi harflerin uzunluğunu değiştirir ve dilimleme panik atardı)
+    let Some((i, j)) = version_dir(&p.to_ascii_lowercase()) else { return p.to_string() };
     let (root, rest) = (&p[..i], &p[j..]);
-    let ver = |n: &str| n[4..].split('.').map(|x| x.parse::<u32>().unwrap_or(0)).collect::<Vec<_>>();
+    let ver = |n: &str| n.split_once('-').map_or(vec![], |(_, v)| v.split('.').map(|x| x.parse::<u32>().unwrap_or(0)).collect::<Vec<_>>());
     std::fs::read_dir(root)
         .into_iter()
         .flatten()
         .flatten()
         .filter_map(|e| e.file_name().into_string().ok())
-        .filter(|n| n.to_lowercase().starts_with("app-") && std::path::Path::new(&format!("{root}\\{n}{rest}")).exists())
+        .filter(|n| is_version_name(&n.to_lowercase()) && std::path::Path::new(&format!("{root}\\{n}{rest}")).exists())
         .max_by_key(|n| ver(n))
         .map(|n| format!("{root}\\{n}{rest}"))
         .unwrap_or_else(|| p.to_string())
@@ -1805,7 +1852,7 @@ pub fn import_windows_pins(current: &[String], force: bool) -> Option<Vec<String
 }
 
 fn save_order(keys: Vec<String>) {
-    let _ = std::fs::write(order_path(), keys.join("\n"));
+    let _ = crate::util::write_atomic(&order_path(), keys.join("\n"));
     SAVED.with(|s| *s.borrow_mut() = Some(keys));
 }
 
@@ -1972,7 +2019,7 @@ fn process_key(h: HWND) -> String {
 /// WindowsApps altındakiler) ikonu kendi kimliğiyle `shell:AppsFolder` üzerinden alınır.
 fn icon_source(h: HWND) -> Option<String> {
     let path = util::process_path(h);
-    let packaged = path.as_deref().map_or(true, |p| generic_host(p) || p.to_lowercase().contains("\\windowsapps\\"));
+    let packaged = path.as_deref().is_none_or(|p| generic_host(p) || p.to_lowercase().contains("\\windowsapps\\"));
     if packaged {
         if let Some(id) = util::window_aumid(h) {
             return Some(format!("shell:AppsFolder\\{id}"));
@@ -2021,7 +2068,12 @@ fn is_task_window(h: HWND) -> bool {
     }
 }
 
+/// Panik korumalı giriş noktası; asıl iş `enum_proc_body`.
 unsafe extern "system" fn enum_proc(h: HWND, lp: LPARAM) -> BOOL {
+    crate::util::guard(|| unsafe { enum_proc_body(h, lp) }).unwrap_or(BOOL(1))
+}
+
+unsafe fn enum_proc_body(h: HWND, lp: LPARAM) -> BOOL {
     let v = &mut *(lp.0 as *mut Vec<HWND>);
     if is_task_window(h) {
         v.push(h);
@@ -2058,5 +2110,32 @@ pub fn bring(h: HWND) {
             SendInput(&[alt(false), alt(true)], std::mem::size_of::<INPUT>() as i32);
             let _ = SetForegroundWindow(h);
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::app_key;
+
+    #[test]
+    fn versioned_folders_are_same_app() {
+        let old = r"C:\Users\U\AppData\Local\Discord\app-1.0.9266\Discord.exe";
+        let new = r"C:\Users\U\AppData\Local\Discord\phoenix-2.0.101321\Discord.exe";
+        assert_eq!(app_key(old), app_key(new));
+        assert_eq!(app_key(r"C:\Apps\Foo\Foo.exe"), r"c:\apps\foo\foo.exe");
+        // Tire içeren sıradan klasörler sürüm sayılmaz
+        assert_ne!(app_key(r"C:\Apps\my-app\x.exe"), app_key(r"C:\Apps\other-app\x.exe"));
+        assert_ne!(app_key(r"C:\tools\python-3.11\python.exe"), app_key(r"C:\tools\pypy-7.3\python.exe"));
+        // Eski sürümlerin kaydettiği anahtar biçimi korunur
+        assert_eq!(app_key(old), r"c:\users\u\appdata\local\discord\app-*\discord.exe");
+    }
+
+    #[test]
+    fn non_ascii_paths_do_not_panic() {
+        // Türkçe kullanıcı adları: "İ" küçük harfe çevrilince uzar
+        let p = r"C:\Users\İSMAİL\AppData\Local\Discord\app-1.0.1\Discord.exe";
+        assert_eq!(app_key(p), app_key(r"C:\Users\İSMAİL\AppData\Local\Discord\phoenix-2.0.5\Discord.exe"));
+        let _ = super::resolve_app(p);
+        let _ = super::resolve_app(r"C:\Kullanıcılar\ÇĞİÖŞÜ\app-9.9\x.exe");
     }
 }

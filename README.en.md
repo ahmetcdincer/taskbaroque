@@ -51,6 +51,8 @@ To uninstall, pick Taskbaroque under **Settings → Apps**. Your settings are ke
 - **Ordering.** Drag icons to rearrange them. Newly opened apps are added on the right, and your order is kept.
 - **Right-click menu.** The app's own options, recent files, Task Manager, pinning and hiding in one place.
 - **Apps that need attention.** When an app asks for attention, its icon lights up orange.
+- **Badges.** Apps' unread badges (Discord, Telegram, Outlook…) appear on the icon's corner. Switching to the app marks the badge as seen. Turn off an app's badge with right-click → "Hide badge".
+- **Progress bar.** Downloads, file copies and installers show their progress as a thin bar under the button; it turns yellow when paused and red on errors.
 - **Notification area.** Tray icons and the hidden icons panel. Single and double clicks work just like in Windows.
 - **Right cluster.** Weather, CPU and RAM, battery, clock and virtual desktop dots.
 - **Your own launcher.** The Start button can open the Taskbaroque launcher instead of the Windows menu: search, apps, an all-apps list and power buttons. You can also replace the Start icon with your own image.
@@ -267,6 +269,8 @@ The interface is available in English and Turkish.
 
 - **The Windows taskbar didn't come back:** If the app was force-closed, run `taskbaroque.exe --restore`.
 - **A tray icon doesn't open:** Some apps only open on a double-click; double-click the icon.
+- **The settings file got corrupted:** Taskbaroque starts with your last working settings (`config.last-good.toml`) and tells you; fix `config.toml` and the changes apply right away.
+- **Reporting a bug:** Attach `%APPDATA%\Taskbaroque\crash.log`; errors inside the app are written there with timestamps.
 
 ## Building from source
 

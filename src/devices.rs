@@ -101,7 +101,7 @@ fn ble() -> windows::core::Result<Vec<BtDevice>> {
 }
 
 pub fn spawn(state: Arc<Mutex<Vec<BtDevice>>>, notify: isize) {
-    std::thread::spawn(move || {
+    crate::util::spawn_resilient("devices", move || {
         unsafe {
             let _ = RoInitialize(RO_INIT_MULTITHREADED);
         }
@@ -121,7 +121,7 @@ pub fn spawn(state: Arc<Mutex<Vec<BtDevice>>>, notify: isize) {
             }
             merged.sort_by(|a, b| a.name.cmp(&b.name));
             let changed = {
-                let mut s = state.lock().unwrap();
+                let mut s = state.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
                 let c = *s != merged;
                 *s = merged;
                 c

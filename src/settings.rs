@@ -67,6 +67,7 @@ enum Id {
     Seconds,
     ShowTray,
     HiddenApps,
+    MutedBadges,
     NotchMode,
     NotchEdge,
     NotchLock,
@@ -277,6 +278,10 @@ impl Settings {
                 if !b.hidden_apps.is_empty() {
                     let desc = if i18n::en() { format!("{} hidden app(s)", b.hidden_apps.len()) } else { format!("{} gizli uygulama", b.hidden_apps.len()) };
                     other.push(row(Id::HiddenApps, l("Gizlenen uygulamalar", "Hidden apps"), &desc, Ctl::Button(l("Hepsini göster", "Show all").into(), false)));
+                }
+                if !b.no_badges.is_empty() {
+                    let desc = b.no_badges.join(", ");
+                    other.push(row(Id::MutedBadges, l("Rozeti kapatılanlar", "Hidden badges"), &desc, Ctl::Button(l("Hepsini göster", "Show all").into(), false)));
                 }
                 vec![
                     group("", main),
@@ -728,6 +733,7 @@ impl Settings {
                 Id::Seconds => flag("clock_seconds", !b.clock_seconds),
                 Id::ShowTray => flag("show_tray", !b.show_tray),
                 Id::HiddenApps => config::clear_hidden_apps(),
+                Id::MutedBadges => config::clear_muted_badges(),
                 Id::NotchMode => {
                     let opts = NOTCH_MODES.iter().map(|(k, v)| (tr(v).to_string(), cfg.notch.mode == *k)).collect();
                     config::set_notch_mode(NOTCH_MODES[self.choose(&ctx.pal, opts)?].0);
@@ -944,7 +950,7 @@ impl Settings {
                         }
                     }
                     c if !c.is_control() && self.edit.as_ref().is_some_and(|t| t.chars().count() < 40) => {
-                        self.edit.as_mut().map(|t| t.push(c));
+                        if let Some(t) = self.edit.as_mut() { t.push(c) }
                     }
                     _ => {}
                 }

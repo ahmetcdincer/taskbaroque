@@ -116,7 +116,7 @@ pub fn configure(cfg: &Config, notify: isize) {
 }
 
 fn market_data() -> Data {
-    FEED.with(|f| f.borrow().as_ref().map(|f| f.state.lock().unwrap().clone())).unwrap_or_default()
+    FEED.with(|f| f.borrow().as_ref().map(|f| f.state.lock().unwrap_or_else(std::sync::PoisonError::into_inner).clone())).unwrap_or_default()
 }
 
 /// Piyasalarda birkaç saniyede bir sıradaki fiyat gösterilir

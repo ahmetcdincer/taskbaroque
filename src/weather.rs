@@ -72,15 +72,15 @@ impl Weather {
 
 pub fn spawn(state: Arc<Mutex<Option<Weather>>>, cfg: WeatherCfg, notify: isize) -> Sender<WeatherCfg> {
     let (tx, rx) = channel::<WeatherCfg>();
-    std::thread::spawn(move || {
+    crate::util::spawn_resilient("weather", move || {
         unsafe {
             let _ = RoInitialize(RO_INIT_MULTITHREADED);
         }
-        let mut cfg = cfg;
+        let mut cfg = cfg.clone();
         loop {
             let wait = match fetch(&cfg) {
                 Ok(w) => {
-                    *state.lock().unwrap() = Some(w);
+                    *state.lock().unwrap_or_else(std::sync::PoisonError::into_inner) = Some(w);
                     util::post_data_changed(notify);
                     Duration::from_secs(cfg.refresh_minutes.max(5) * 60)
                 }

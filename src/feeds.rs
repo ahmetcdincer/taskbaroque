@@ -88,16 +88,16 @@ impl Feeds {
 
 pub fn spawn(state: Arc<Mutex<FeedData>>, cfg: FeedCfg, notify: isize) -> Sender<FeedCfg> {
     let (tx, rx) = channel::<FeedCfg>();
-    std::thread::spawn(move || {
+    crate::util::spawn_resilient("feeds", move || {
         unsafe {
             let _ = RoInitialize(RO_INIT_MULTITHREADED);
         }
-        let mut cfg = cfg;
+        let mut cfg = cfg.clone();
         let mut round = 0u32;
         let mut changed = true;
         loop {
-            let mut data = state.lock().unwrap().clone();
-            if changed || round % 5 == 0 {
+            let mut data = state.lock().unwrap_or_else(std::sync::PoisonError::into_inner).clone();
+            if changed || round.is_multiple_of(5) {
                 let now = local_now();
                 let mut events = Vec::new();
                 for url in &cfg.ics {
@@ -123,7 +123,7 @@ pub fn spawn(state: Arc<Mutex<FeedData>>, cfg: FeedCfg, notify: isize) -> Sender
                 data.gh_error = None;
                 data.gh_loaded = false;
             }
-            *state.lock().unwrap() = data;
+            *state.lock().unwrap_or_else(std::sync::PoisonError::into_inner) = data;
             util::post_data_changed(notify);
             round += 1;
             changed = false;
@@ -390,7 +390,7 @@ thread_local! {
 }
 
 pub fn online() -> bool {
-    NLM.with(|n| n.as_ref().map_or(true, |m| unsafe { m.IsConnectedToInternet().map_or(true, |b| b.as_bool()) }))
+    NLM.with(|n| n.as_ref().is_none_or(|m| unsafe { m.IsConnectedToInternet().map_or(true, |b| b.as_bool()) }))
 }
 
 const PUSH: windows::core::PCWSTR = windows::core::w!("Software\\Microsoft\\Windows\\CurrentVersion\\PushNotifications");

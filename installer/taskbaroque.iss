@@ -53,6 +53,9 @@ Name: "{autodesktop}\{#AppName}"; Filename: "{app}\{#AppExe}"; Tasks: desktopico
 [Registry]
 Root: HKCU; Subkey: "Software\Microsoft\Windows\CurrentVersion\Run"; ValueType: string; ValueName: "Taskbaroque"; ValueData: """{app}\{#AppExe}"""; Tasks: autostart
 
+[UninstallDelete]
+Type: files; Name: "{app}\*.old.exe"
+
 [Run]
 Filename: "{app}\{#AppExe}"; Description: "{cm:Launch}"; Flags: nowait postinstall skipifsilent
 
@@ -80,9 +83,26 @@ begin
   Sleep(300);
 end;
 
+{ Kapanırken takılmış eski bir kopya exe'yi kilitli tutuyorsa üzerine yazılamaz; Windows çalışan
+  bir exe'nin adını değiştirmeye izin verir: eskisini kenara alıp yenisini yanına kur. Kenara
+  alınanlar bir sonraki kurulumda silinir. }
+procedure MoveAsideIfLocked();
+var
+  exe, aside: String;
+begin
+  exe := ExpandConstant('{app}\{#AppExe}');
+  DelTree(ExpandConstant('{app}\*.old.exe'), False, True, False);
+  if FileExists(exe) and not DeleteFile(exe) then
+  begin
+    aside := ExpandConstant('{app}\taskbaroque-') + GetDateTimeString('yyyymmddhhnnss', #0, #0) + '.old.exe';
+    RenameFile(exe, aside);
+  end;
+end;
+
 function PrepareToInstall(var NeedsRestart: Boolean): String;
 begin
   CloseRunning();
+  MoveAsideIfLocked();
   Result := '';
 end;
 

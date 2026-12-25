@@ -142,9 +142,9 @@ fn without_ours(v: &mut serde_json::Value) {
                 list.retain(|h| !h.get("command").and_then(|c| c.as_str()).is_some_and(is_ours));
             }
         }
-        groups.retain(|g| g.get("hooks").and_then(|l| l.as_array()).map_or(true, |l| !l.is_empty()));
+        groups.retain(|g| g.get("hooks").and_then(|l| l.as_array()).is_none_or(|l| !l.is_empty()));
     }
-    hooks.retain(|_, g| g.as_array().map_or(true, |a| !a.is_empty()));
+    hooks.retain(|_, g| g.as_array().is_none_or(|a| !a.is_empty()));
 }
 
 fn with_ours(v: &serde_json::Value, exe: &str) -> serde_json::Value {

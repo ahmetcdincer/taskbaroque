@@ -109,7 +109,7 @@ impl Car {
         let gap = self
             .spans
             .iter()
-            .filter_map(|&(a, b)| if self.dir > 0.0 { (a > self.x).then(|| a - self.x) } else { (b < self.x).then(|| self.x - b) })
+            .filter_map(|&(a, b)| if self.dir > 0.0 { (a > self.x).then_some(a - self.x) } else { (b < self.x).then_some(self.x - b) })
             .fold(f32::MAX, f32::min);
         if gap == f32::MAX {
             return Some(FRAME_MS);
